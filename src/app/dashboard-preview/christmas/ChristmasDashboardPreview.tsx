@@ -1592,7 +1592,7 @@ export function ChristmasDashboard({
   }, []);
 
   const santaRankLabel = santaRanking.myRank !== null
-    ? `YOUR RANK: #${santaRanking.myRank}`
+    ? `🏆 YOUR RANK: #${santaRanking.myRank}`
     : "CHRISTMAS CHALLENGE";
   const santaRankMessage = santaRanking.myRank === 1
     ? "You're leading!"
@@ -1824,21 +1824,9 @@ export function ChristmasDashboard({
           box-shadow: inset 1px 1px 0 rgba(255,255,255,.25),inset 0 0 6px #da3b2c,inset 0 80px 80px -40px #dd4330,0 1px 0 rgba(255,255,255,.25);
         }
 
-        @keyframes christmasCtaPulse {
-          0%, 100% { transform: scale(1); filter: brightness(1); }
-          50% { transform: scale(1.07); filter: brightness(1.18); }
-        }
-        @keyframes christmasCtaGlow {
-          0%, 100% { box-shadow: inset 1px 1px 0 rgba(255,255,255,.25), inset 0 0 6px #a23227, inset 0 80px 80px -40px #ac3223, 1px 2px 3px rgba(0,0,0,.75), 0 0 0 rgba(255,214,107,0); }
-          50% { box-shadow: inset 1px 1px 0 rgba(255,255,255,.25), inset 0 0 6px #da3b2c, inset 0 80px 80px -40px #dd4330, 1px 2px 3px rgba(0,0,0,.75), 0 0 18px rgba(255,214,107,.65); }
-        }
-        .christmas-cta-pulse { animation: christmasCtaPulse 1.6s ease-in-out infinite, christmasCtaGlow 1.6s ease-in-out infinite; }
-        .christmas-cta-pulse { min-height: 0; border-radius: 9px; }
-        .christmas-cta-pulse::before { top: -6px; left: -2px; height: 19px; background-size: 41px 19px, 73px 19px, 31px 19px; }
-        .christmas-cta-pulse:hover { animation-play-state: paused; }
         .christmas-snowflake { animation: christmasSnowfall var(--snow-duration) linear infinite; animation-delay: var(--snow-delay); }
         .christmas-gift { opacity: 1; animation: christmasShimmer 3.2s ease-in-out infinite; }
-        @media (prefers-reduced-motion: reduce) { .christmas-snowflake,.christmas-gift,.christmas-cta-pulse { animation: none !important; } }
+        @media (prefers-reduced-motion: reduce) { .christmas-snowflake,.christmas-gift { animation: none !important; } }
         @media (prefers-reduced-motion: reduce) {
           .preview-card-animate,
           .preview-cta-blink {
@@ -1950,60 +1938,50 @@ export function ChristmasDashboard({
         {/* Santa's Helper challenge card: all wording, rank and countdown stay live. */}
         <section
           aria-label="Santa's Helper Christmas challenge"
-          className="relative mt-4 overflow-hidden rounded-[24px] border-[2px] border-[#f5cb50]/45 bg-[#00483d] shadow-[0_18px_48px_rgba(0,0,0,.25)]"
-          style={{ aspectRatio: "400 / 430", containerType: "inline-size", position: "relative", display: "block", flexShrink: 0 }}
+          className="relative mt-4 overflow-hidden rounded-[24px] border-[2px] border-[#f5cb50] bg-[#00483d] shadow-[0_18px_48px_rgba(0,0,0,.25)]"
+          style={{ height: 390, minHeight: 390, position: "relative", display: "block", flexShrink: 0 }}
         >
           <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_68%_60%,rgba(28,120,139,.44),transparent_60%),linear-gradient(145deg,#003d31,#03545b_72%,#073b49)]" />
 
-          {/* Santa/chimney scene: spans the full card width, scaled up so the PNG's transparent padding bleeds off the card edges (card is overflow-hidden). */}
+          {/* Santa/chimney scene: spans the full card width, anchored to the bottom edge. */}
           <img
             src="/christmas/santa-chimney.png"
             alt=""
             aria-hidden="true"
             draggable={false}
-            className="pointer-events-none absolute bottom-[-12cqw] left-1/2 z-[5] block h-auto w-[114%] max-w-none -translate-x-1/2"
+            className="pointer-events-none absolute bottom-0 left-0 z-[5] block h-auto w-full max-w-none"
           />
 
           {/* Hanging sign: sized by its own image so the text always sits on the wooden board. */}
           <div
-            className="pointer-events-none absolute right-[-3.5cqw] top-[-3.5cqw] z-10 w-[41cqw]"
+            className="pointer-events-none absolute right-[-6px] top-[-14px] z-10 w-[clamp(160px,48%,215px)]"
             style={{ containerType: "inline-size" }}
           >
             <img src="/christmas/sign.png" alt="" aria-hidden="true" draggable={false} className="block h-auto w-full" />
             <div
-              className="absolute inset-x-[14%] top-[43%] -translate-y-1/2 text-center font-black leading-none tracking-[-.06em] text-[#ffe28c] drop-shadow-[0_3px_1px_#6e310d]"
-              style={{ fontSize: "25cqw" }}
+              className="absolute inset-x-[14%] top-[50%] -translate-y-1/2 text-center font-black leading-none tracking-[-.06em] text-[#ffe28c] drop-shadow-[0_3px_1px_#6e310d]"
+              style={{ fontSize: "40cqw" }}
             >
               {daysUntilChristmas}
             </div>
             <div
-              className="absolute inset-x-[12%] top-[56%] text-center font-black uppercase leading-[1.05] text-white drop-shadow-[0_2px_2px_#3c1d15]"
-              style={{ fontSize: "5.8cqw" }}
+              className="absolute inset-x-[12%] top-[69%] text-center font-black uppercase leading-[1.05] text-white drop-shadow-[0_2px_2px_#3c1d15]"
+              style={{ fontSize: "6.4cqw" }}
             >
               Days to<br />Christmas
             </div>
           </div>
 
-          {/* All sizes below are in cqw (1% of the card width), so the card scales as one piece on every screen. */}
-          <div className="absolute z-20" style={{ left: "3.5cqw", top: "4.75cqw", width: "58cqw" }}>
-            <p className="font-black uppercase leading-[1.3] tracking-[.08em] text-[#ffdf81]" style={{ fontSize: "max(9px, 2.75cqw)" }}>{santaRankLabel}</p>
-            <p className="font-bold leading-[1.2] text-[#ffe8a1]" style={{ marginTop: "2cqw", fontSize: "max(10px, 3cqw)" }}>{santaRankMessage}</p>
-            <h2
-              className="whitespace-nowrap font-black leading-[1.06] tracking-[-.035em] text-white drop-shadow-[0_3px_3px_rgba(0,0,0,.4)]"
-              style={{ marginTop: "4cqw", fontSize: "8cqw" }}
-            >
-              <span className="block leading-[1.02] text-[#ffd66b]" style={{ fontSize: "1.4em", marginBottom: "1.5cqw" }}>Help Santa</span>
-              This Christmas!
-            </h2>
-            <p className="font-semibold leading-[1.35] text-white/95" style={{ marginTop: "4cqw", fontSize: "max(10px, 3cqw)" }}>
-              Cross the chimneys, beat your best score, and climb the leaderboard!
-            </p>
+          <div className="absolute left-[14px] top-[19px] z-20 w-[53%] max-w-[202px] sm:left-[20px] sm:top-[25px]">
+            <p className="text-[10px] font-black uppercase leading-[1.3] tracking-[.08em] text-[#ffdf81] sm:text-[11px]">{santaRankLabel}</p>
+            <p className="mt-2 text-[11px] font-bold leading-[1.2] text-[#ffe8a1] sm:text-[12px]">{santaRankMessage}</p>
+            <h2 className="mt-3 text-[clamp(21px,5.7vw,28px)] font-black leading-[1.06] tracking-[-.035em] text-white drop-shadow-[0_3px_3px_rgba(0,0,0,.4)]">Help Santa This Christmas!</h2>
+            <p className="mt-3 text-[11px] font-semibold leading-[1.35] text-white/95 sm:text-[12px]">Cross the chimneys, beat your best score, and climb the leaderboard!</p>
             <a
               href="/dashboard-preview/christmas/game"
-              className="christmas-frost-button christmas-feedback-button christmas-cta-pulse inline-flex items-center justify-center font-black uppercase shadow-lg"
-              style={{ marginTop: "6cqw", width: "38.4cqw", minWidth: 134, height: "10.8cqw", minHeight: 41, fontSize: "max(13px, 3.6cqw)" }}
+              className="christmas-frost-button christmas-feedback-button mt-6 inline-flex h-[43px] w-[137px] items-center justify-center text-[12px] font-black uppercase shadow-lg"
             >
-              PLAY NOW <span aria-hidden="true" className="ml-1">▶</span>
+              PLAY NOW <span aria-hidden="true" className="ml-2">▶</span>
             </a>
           </div>
         </section>

@@ -24,7 +24,7 @@ export function AdminMobileHeader({
   title = "Pro's Cafe",
   homeHref = "/admin",
   profileHref = "/profile",
-  logoSrc = "/pros-logo-basic.png",
+  logoSrc = "/pros-logo-white.png",
   className = "",
 }: AdminMobileHeaderProps) {
   useEffect(() => {
@@ -56,13 +56,12 @@ export function AdminMobileHeader({
         title={profileLabel}
         aria-label="Open profile"
       >
-        <svg
-          viewBox="0 0 24 24"
-          aria-hidden="true"
-          className="h-[32px] w-[29px] fill-current drop-shadow-[0_8px_18px_rgba(255,214,107,0.22)]"
-        >
-          <path d="M12 12.2a4.7 4.7 0 1 0 0-9.4 4.7 4.7 0 0 0 0 9.4Zm0 2.1c-4.6 0-8.3 2.4-8.3 5.3 0 .9.7 1.6 1.6 1.6h13.4c.9 0 1.6-.7 1.6-1.6 0-2.9-3.7-5.3-8.3-5.3Z" />
-        </svg>
+        <img
+          src="/christmas/profile-icon-christmas.png"
+          alt=""
+          className="h-[28px] w-[25px] object-contain"
+          draggable={false}
+        />
       </Link>
     </header>
   );
