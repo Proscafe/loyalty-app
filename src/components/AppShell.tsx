@@ -22,6 +22,7 @@ export function AppShell({
 }: AppShellProps) {
   const router = useRouter();
   const pathname = usePathname();
+  const isChristmasDashboard = pathname?.startsWith("/dashboard-preview/christmas") ?? false;
 
   function handleProfileClick() {
     router.push("/profile");
@@ -64,12 +65,12 @@ export function AppShell({
             className="shrink-0"
           >
             <Image
-              src={logoSrc}
+              src={isChristmasDashboard ? "/pros-logo-white.png" : logoSrc}
               alt={logoAlt}
-              width={52}
-              height={34}
+              width={110}
+              height={46}
               priority
-              className="h-auto w-[52px] object-contain"
+              className={isChristmasDashboard ? "h-[46px] w-auto max-w-[132px] object-contain" : "h-auto w-[52px] object-contain"}
             />
           </button>
 
@@ -77,13 +78,14 @@ export function AppShell({
             type="button"
             onClick={handleProfileClick}
             aria-label="Open profile"
-            className="relative h-9 w-9 shrink-0 overflow-hidden rounded-full bg-transparent"
+            className="relative flex h-11 w-11 shrink-0 items-center justify-center bg-transparent"
           >
             <Image
-              src="/profile-icon.png"
+              src={isChristmasDashboard ? "/christmas/profile-icon-christmas.png" : "/profile-icon.png"}
               alt="Profile"
-              fill
-              className="object-cover"
+              width={32}
+              height={32}
+              className={isChristmasDashboard ? "h-[36px] w-[36px] object-contain" : "h-[32px] w-[32px] rounded-full object-cover"}
             />
           </button>
         </header>
