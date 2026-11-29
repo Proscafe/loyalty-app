@@ -5,6 +5,7 @@ import QRCode from "react-qr-code";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { AppShell } from "@/components/AppShell";
+import { createClient } from "@/lib/supabase/client";
 type Profile = {
   id: string;
   full_name?: string | null;
@@ -1484,35 +1485,45 @@ export function ChristmasDashboard({
     const existingReward = localRewards.find((reward) => reward.id === rewardId);
     if (!existingReward || existingReward.status !== "available") return;
 
-    setClaimingRewardIds((current) => {
-      const next = new Set(current);
-      next.add(rewardId);
-      return next;
-    });
+    setClaimingRewardIds((current) => new Set(current).add(rewardId));
 
-    setCelebrationReward(null);
+    try {
+      const supabase = createClient();
+      // The database RPC validates ownership and expiry and records the
+      // claim for the staff dashboard. Never mark a gift Pending locally
+      // unless the database accepts the claim.
+      const { data, error } = await supabase.rpc("claim_reward", {
+        p_reward_id: rewardId,
+      });
 
-    await new Promise((resolve) => window.setTimeout(resolve, 350));
+      if (error) throw error;
+      if (!data || data.success !== true || data.status !== "claimed") {
+        throw new Error("The claim was not confirmed by the server.");
+      }
 
-    setLocalRewards((current) =>
-      current.map((reward) =>
-        reward.id === rewardId
-          ? {
-              ...reward,
-              status: "claimed",
-              claimed_at: new Date().toISOString(),
-            }
-          : reward,
-      ),
-    );
+      setCelebrationReward(null);
+      setLocalRewards((current) =>
+        current.map((reward) =>
+          reward.id === rewardId
+            ? { ...reward, status: "claimed", claimed_at: new Date().toISOString() }
+            : reward,
+        ),
+      );
 
-    setClaimingRewardIds((current) => {
-      const next = new Set(current);
-      next.delete(rewardId);
-      return next;
-    });
+      // Notify staff only after the claim is persisted. Even if a push alert
+      // cannot be delivered, the saved claim remains visible to staff.
+      await sendStaffClaimAlert(rewardId);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Please try again.";
+      window.alert(`Unable to claim this gift: ${message}`);
+    } finally {
+      setClaimingRewardIds((current) => {
+        const next = new Set(current);
+        next.delete(rewardId);
+        return next;
+      });
+    }
   }
-
 
   function previewRewardTitle(reward: ClientReward, index: number) {
     if (isBirthdayReward(reward)) return reward.reward_type || "Birthday Gift";
