@@ -153,6 +153,46 @@ export async function GET() {
       profileRows.map((row) => [String(row.id), row]),
     );
 
+    // The first 2,500 profiles do not necessarily include every client or
+    // staff member referenced by recent activity. Resolve those IDs directly
+    // before building activity labels, as the admin feed does.
+    const referencedProfileIds = new Set<string>();
+
+    for (const row of stampRows) {
+      for (const value of [row.client_id, row.staff_id]) {
+        const id = String(value ?? "").trim();
+        if (id) referencedProfileIds.add(id);
+      }
+    }
+
+    for (const row of rewardRows) {
+      for (const value of [row.client_id, row.redeemed_by]) {
+        const id = String(value ?? "").trim();
+        if (id) referencedProfileIds.add(id);
+      }
+    }
+
+    const missingProfileIds = [...referencedProfileIds].filter(
+      (id) => !profileById.has(id),
+    );
+
+    // Keep each Supabase .in() query small to avoid oversized URL requests.
+    for (let index = 0; index < missingProfileIds.length; index += 100) {
+      const ids = missingProfileIds.slice(index, index + 100);
+      const { data: linkedProfiles, error: linkedProfilesError } = await admin
+        .from("profiles")
+        .select("id, full_name, email, client_code, role, created_at")
+        .in("id", ids);
+
+      if (linkedProfilesError) {
+        return jsonError(linkedProfilesError.message, 500);
+      }
+
+      for (const profile of linkedProfiles ?? []) {
+        profileById.set(String(profile.id), profile);
+      }
+    }
+
     const categoryById = new Map(
       categoryRows.map((row) => [String(row.id), row]),
     );
