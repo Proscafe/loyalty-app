@@ -10,6 +10,8 @@ import {
   ChevronRight,
   Clock3,
   Plus,
+  UserRound,
+  LogOut,
   Share2,
   Star,
   Table2,
@@ -407,7 +409,7 @@ function buildReservationsExcelBlob(title: string, subtitle: string, rows: Reser
   return new Blob([workbook], { type: "application/vnd.ms-excel;charset=utf-8;" });
 }
 
-export default function ReservationPage() {
+export default function ReservationPage({ embeddedInStaff = false }: { embeddedInStaff?: boolean } = {}) {
   const router = useRouter();
   const supabase = useMemo(() => createClient(), []);
   const [accessStatus, setAccessStatus] = useState<"checking" | "allowed">("checking");
@@ -426,6 +428,8 @@ export default function ReservationPage() {
   const [eventDateFilter, setEventDateFilter] = useState<string | null>(null);
   const [reservationModalOpen, setReservationModalOpen] = useState(false);
   const [shareFallbackOpen, setShareFallbackOpen] = useState(false);
+  const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
   const [eventCreationModalOpen, setEventCreationModalOpen] = useState(false);
   const [createEventFavorite, setCreateEventFavorite] = useState(false);
   const [selectedEvent, setSelectedEvent] = useState<EventItem | null>(null);
@@ -454,6 +458,10 @@ export default function ReservationPage() {
     let mounted = true;
 
     async function checkAccess() {
+      if (embeddedInStaff) {
+        if (mounted) setAccessStatus("allowed");
+        return;
+      }
       const currentPath = `${window.location.pathname}${window.location.search}`;
       const access = await getReservationAccessRole(supabase);
 
@@ -475,7 +483,7 @@ export default function ReservationPage() {
     return () => {
       mounted = false;
     };
-  }, [router, supabase]);
+  }, [router, supabase, embeddedInStaff]);
 
   useEffect(() => {
     let active = true;
@@ -984,6 +992,37 @@ export default function ReservationPage() {
           </div>
 
           <div className="hidden items-center gap-3 sm:flex">
+            {!embeddedInStaff && (
+              <div className="relative">
+                <button
+                  type="button"
+                  aria-label="Account menu"
+                  aria-expanded={profileMenuOpen}
+                  onClick={() => setProfileMenuOpen((open) => !open)}
+                  className="grid h-12 w-12 place-items-center rounded-full border border-[#ead6ce] bg-white/90 text-[#5a302b] shadow-sm transition hover:bg-[#ffdb57]"
+                >
+                  <UserRound size={21} />
+                </button>
+                {profileMenuOpen && (
+                  <div className="absolute right-0 top-[54px] z-[100] w-44 rounded-2xl border border-[#ead6ce] bg-white p-2 shadow-xl">
+                    <button
+                      type="button"
+                      disabled={signingOut}
+                      onClick={async () => {
+                        setSigningOut(true);
+                        const { error } = await supabase.auth.signOut();
+                        if (error) { window.alert(error.message); setSigningOut(false); return; }
+                        router.replace("/login");
+                        router.refresh();
+                      }}
+                      className="flex w-full items-center gap-2 rounded-xl px-3 py-3 text-left text-xs font-black text-[#5a302b] hover:bg-[#fff4e0] disabled:opacity-50"
+                    >
+                      <LogOut size={16} /> {signingOut ? "Signing out…" : "Sign out"}
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
             <button
               type="button"
               onClick={openSharePopup}
