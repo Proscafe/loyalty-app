@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import {
@@ -19,7 +19,7 @@ import {
   X,
 } from "lucide-react";
 
-const RESERVATION_ALLOWED_ROLES = new Set(["admin", "staff", "master_admin", "master-admin", "master admin"]);
+const RESERVATION_ALLOWED_ROLES = new Set(["admin", "staff", "supervisor", "manager", "master_admin", "master-admin", "master admin"]);
 
 function normalizeReservationRole(value?: string | null) {
   return String(value ?? "")
@@ -33,50 +33,19 @@ function isReservationAllowedRole(value?: string | null) {
   return (
     RESERVATION_ALLOWED_ROLES.has(role) ||
     role.includes("admin") ||
-    role.includes("staff")
+    role.includes("staff") || role.includes("supervisor") || role.includes("manager")
   );
 }
 
 async function getReservationAccessRole(supabase: ReturnType<typeof createClient>) {
-  const { data: userResult } = await supabase.auth.getUser();
-  const user = userResult.user;
+  const { data: { user }, error: authError } = await supabase.auth.getUser();
+  if (authError || !user) return { allowed: false, reason: "no-user" as const };
 
-  if (!user) return { allowed: false, reason: "no-user" as const };
-
-  let role = normalizeReservationRole(user.app_metadata?.role ?? user.user_metadata?.role);
-
-  try {
-    const { data: profileById } = await supabase
-      .from("profiles")
-      .select("role,user_role,type")
-      .eq("id", user.id)
-      .maybeSingle();
-
-    role = normalizeReservationRole(profileById?.role ?? profileById?.user_role ?? profileById?.type ?? role);
-  } catch {
-    // Keep metadata role fallback when the profiles table is unavailable.
-  }
-
-  if (!role) {
-    try {
-      const { data: profileByUserId } = await supabase
-        .from("profiles")
-        .select("role,user_role,type")
-        .eq("user_id", user.id)
-        .maybeSingle();
-
-      role = normalizeReservationRole(profileByUserId?.role ?? profileByUserId?.user_role ?? profileByUserId?.type ?? role);
-    } catch {
-      // Some projects use id instead of user_id. Keep the current fallback.
-    }
-  }
-
-  // If the user is authenticated but the client cannot read a role because of RLS
-  // or a different profile schema, allow the page to load instead of creating a
-  // login <-> reservation redirect loop. Explicit non-staff roles are still blocked.
-  if (!role) return { allowed: true, reason: "role" as const };
-
-  return { allowed: isReservationAllowedRole(role), reason: "role" as const };
+  // Always trust the database role, not user-editable auth metadata.
+  const { data: profile, error: profileError } = await supabase
+    .from("profiles").select("role").eq("id", user.id).maybeSingle();
+  if (profileError || !profile?.role) return { allowed: false, reason: "role" as const };
+  return { allowed: isReservationAllowedRole(profile.role), reason: "role" as const };
 }
 
 type EventItem = {
@@ -100,121 +69,14 @@ type EventReservation = {
   phone: string;
   guests: number;
   table: string;
-  status: "Pending" | "Arrived" | "No Show" | "Cancelled" | "Late";
+  status: "Pending" | "Confirmed" | "Arrived" | "No Show" | "Cancelled" | "Late";
   confirmedAt?: string;
   arrivedAt?: string;
   bookedAt: string;
   notes: string;
 };
 
-const events: EventItem[] = [
-  {
-    id: "rayfoun-live-night",
-    title: "Rayfoun Live Night",
-    subtitle: "Dinner, drinks, music, and mountain views",
-    description:
-      "Reserve a table for a relaxed PRO's Rayfoun evening with food, drinks, music, and mountain views.",
-    dayLabel: "Tue",
-    dateLabel: "13 Jun 2026",
-    timeLabel: "17:00",
-    isoDate: "2026-06-13",
-    guests: "42 guests",
-    tables: "5/20 tables",
-    price: "Free entry",
-  },
-  {
-    id: "sunset-dinner",
-    title: "Sunset Dinner",
-    subtitle: "Golden hour terrace reservations",
-    description:
-      "A cozy dinner setup for friends, families, and groups on the Rayfoun terrace.",
-    dayLabel: "Mon",
-    dateLabel: "29 Jun 2026",
-    timeLabel: "20:30",
-    isoDate: "2026-06-29",
-    guests: "18 guests",
-    tables: "8/20 tables",
-    price: "Reservation only",
-    pinned: true,
-  },
-  {
-    id: "football-night",
-    title: "Football Night",
-    subtitle: "Big screen match night",
-    description:
-      "Book your table for game night with food, drinks, and PRO's match atmosphere.",
-    dayLabel: "Fri",
-    dateLabel: "03 Jul 2026",
-    timeLabel: "22:00",
-    isoDate: "2026-07-03",
-    guests: "24 guests",
-    tables: "11/20 tables",
-    price: "Free entry",
-  },
-];
-
-const guestNames = [
-  "Abed Usta",
-  "Anthony Saliba",
-  "Alain Khoury",
-  "Batoul Daher",
-  "Carla Nassar",
-  "Charbel Azar",
-  "Dana Younes",
-  "Dany Matar",
-  "Elie Hajj",
-  "Elias Aoun",
-  "Fadi Nehme",
-  "Farah Haddad",
-  "Georges Nader",
-  "Ghina Saab",
-  "Hussein Yassine",
-  "Hadi Mansour",
-  "Ibrahim Karam",
-  "Imad Farah",
-  "Jad Bou Saab",
-  "Joelle Sfeir",
-  "Karim Saab",
-  "Karen Khoury",
-  "Lara Mansour",
-  "Lea Chemaly",
-  "Maya Karam",
-  "Marc Abi Rached",
-  "Mira Sfeir",
-  "Mireille Haddad",
-  "Nadine Farah",
-  "Nour Hajj",
-  "Omar Khalil",
-  "Oussama Raad",
-  "Paula Khoury",
-  "Pierre Lahoud",
-  "Ralph Saliba",
-  "Rita Chemaly",
-  "Rony Haddad",
-  "Sarah Ghanem",
-  "Samer Daher",
-  "Sandro Akl",
-  "Tania Habib",
-  "Toufic Tandouri",
-  "Tarek Saade",
-  "Ursula Nehme",
-  "Victor Khoury",
-  "Vanessa Saab",
-  "Walid Rahme",
-  "Wissam Mantoufeh",
-  "Yara Nader",
-  "Youssef Karam",
-  "Ziad Haddad",
-  "Zeina Mansour",
-  "Michel Aoun",
-  "Nabil Farhat",
-  "Rami Akl",
-  "Sally Azar",
-  "Lina Barakat",
-  "Joseph Haddad",
-  "Christelle Hayek",
-  "Bassem Khoury",
-];
+const emptyEvent: EventItem = { id: "", title: "", subtitle: "", description: "", dayLabel: "", dateLabel: "", timeLabel: "10:00", isoDate: "2026-12-13", guests: "0 guests", tables: "0 tables", price: "Reservation only" };
 
 const tables = [
   "Indoor 12",
@@ -242,38 +104,6 @@ const tables = [
   "Lounge 10",
   "Garden 9",
 ];
-
-function buildMockReservations(eventId: string): EventReservation[] {
-  const offset = eventId === "football-night" ? 2 : eventId === "sunset-dinner" ? 1 : 0;
-  const statusPattern: EventReservation["status"][] = [
-    "Pending",
-    "Pending",
-    "Pending",
-    "Pending",
-    "Pending",
-    "Pending",
-    "Pending",
-    "Pending",
-    "Pending",
-    "Pending",
-  ];
-
-  return guestNames.map((fullName, index) => ({
-    id: `mock-${eventId}-${index + 1}`,
-    fullName,
-    phone: `0${3 + ((index + offset) % 7)} ${String(720000 + index * 2713 + offset * 407).slice(0, 3)} ${String(210 + index * 17).padStart(3, "0")}`,
-    guests: ((index + offset) % 8) + 1,
-    table: tables[(index + offset) % tables.length],
-    status: statusPattern[(index + offset) % statusPattern.length],
-    bookedAt: `${String(10 + ((index + offset) % 10)).padStart(2, "0")}:${index % 2 === 0 ? "15" : "45"}`,
-    notes:
-      index % 5 === 0
-        ? "Prefers a table close to the screen."
-        : index % 4 === 0
-          ? "Birthday group, bring cake later."
-          : "No special notes.",
-  }));
-}
 
 function getEventDateTime(event: EventItem) {
   return new Date(`${event.isoDate}T${event.timeLabel}:00`);
@@ -382,8 +212,11 @@ export default function EventReservationDetailsPage() {
   const [accessStatus, setAccessStatus] = useState<"checking" | "allowed">("checking");
   const params = useParams<{ eventId: string }>();
   const eventId = Array.isArray(params.eventId) ? params.eventId[0] : params.eventId;
-  const event = events.find((item) => item.id === eventId) ?? events[0];
-  const reservations = useMemo(() => buildMockReservations(event.id), [event.id]);
+  const [liveEvent, setLiveEvent] = useState<EventItem | null>(null);
+  const [reservations, setReservations] = useState<EventReservation[]>([]);
+  const [dbLoading, setDbLoading] = useState(true);
+  const [databaseError, setDatabaseError] = useState<string | null>(null);
+  const event = liveEvent ?? emptyEvent;
   const [nameEdits, setNameEdits] = useState<Record<string, string>>({});
   const [phoneEdits, setPhoneEdits] = useState<Record<string, string>>({});
   const [guestEdits, setGuestEdits] = useState<Record<string, number>>({});
@@ -417,6 +250,78 @@ export default function EventReservationDetailsPage() {
   const [shareFallbackOpen, setShareFallbackOpen] = useState(false);
   const [shareFileUrl, setShareFileUrl] = useState("");
   const [shareFileName, setShareFileName] = useState("");
+  const loadEventData = useCallback(async () => {
+    if (!eventId) return;
+    setDbLoading(true);
+    const [{ data: eventRow, error: eventError }, { data: bookingRows, error: bookingError }] = await Promise.all([
+      supabase.from("pros_reservation_events").select("*").eq("id", eventId).maybeSingle(),
+      supabase.from("pros_reservations").select("*").eq("event_id", eventId).order("reservation_time", { ascending: true }).limit(3000),
+    ]);
+    if (eventError || bookingError || !eventRow) {
+      setDatabaseError(eventError?.message || bookingError?.message || "Event not found in Supabase");
+      setDbLoading(false); return;
+    }
+    const mappedEvent: EventItem = {
+      id: eventRow.id, title: eventRow.title, subtitle: eventRow.subtitle || "", description: eventRow.description || "",
+      dayLabel: new Date(`${eventRow.event_date}T12:00:00`).toLocaleDateString("en-US", { weekday: "short" }),
+      dateLabel: new Date(`${eventRow.event_date}T12:00:00`).toLocaleDateString("en-US", { day: "2-digit", month: "short", year: "numeric" }),
+      isoDate: eventRow.event_date, timeLabel: String(eventRow.event_time).slice(0, 5),
+      guests: `${eventRow.capacity_guests ?? 0} guests`, tables: `${eventRow.capacity_tables ?? 0} tables`,
+      price: eventRow.price_label || "Reservation only", pinned: !!eventRow.pinned,
+    };
+    setLiveEvent(mappedEvent);
+    setEventTitle(mappedEvent.title); setEventDescription(mappedEvent.description); setEventDate(mappedEvent.isoDate);
+    setEventTime(mappedEvent.timeLabel); setEventGuests(String(eventRow.capacity_guests ?? 0));
+    setEventTables(String(eventRow.capacity_tables ?? 0)); setEventEntry(mappedEvent.price); setEventFavorite(!!mappedEvent.pinned);
+    setReservations((bookingRows || []).map((row) => ({
+      id: row.id, fullName: row.full_name, phone: row.phone, guests: row.guest_count,
+      table: row.table_label || "", status: row.status, confirmedAt: row.confirmed_at || undefined,
+      arrivedAt: row.arrived_at || undefined, bookedAt: String(row.reservation_time).slice(0, 5), notes: row.notes || "",
+    })));
+    setDatabaseError(null); setDbLoading(false);
+  }, [eventId, supabase]);
+  useEffect(() => { if (accessStatus === "allowed") void loadEventData(); }, [accessStatus, loadEventData]);
+
+  async function updateReservation(id: string, updates: Record<string, unknown>) {
+    const { error } = await supabase.from("pros_reservations").update(updates).eq("id", id);
+    if (error) { setDatabaseError(error.message); return false; }
+    setDatabaseError(null); await loadEventData(); return true;
+  }
+
+  async function saveEvent() {
+    const { error } = await supabase.from("pros_reservation_events").update({
+      title: eventTitle.trim(), description: eventDescription.trim(), event_date: eventDate, event_time: eventTime,
+      capacity_guests: Math.max(0, Number(eventGuests) || 0),
+      capacity_tables: Math.max(0, Number((eventTables || "").split("/").pop()) || 0),
+      price_label: eventEntry, pinned: eventFavorite,
+    }).eq("id", eventId);
+    if (error) { setDatabaseError(error.message); return; }
+    setEventEditOpen(false); await loadEventData();
+  }
+
+  async function addEventReservation() {
+    if (!quickReservationName.trim() || !quickReservationPhone.trim() || Number(quickReservationGuests) < 1) {
+      setDatabaseError("Enter a customer name, phone and number of guests."); return;
+    }
+    const { data: { user } } = await supabase.auth.getUser();
+    const { error } = await supabase.from("pros_reservations").insert({
+      event_id: eventId, reservation_date: eventDate, reservation_time: eventTime,
+      full_name: quickReservationName.trim(), phone: quickReservationPhone.trim(),
+      guest_count: Number(quickReservationGuests), table_label: quickReservationTable.trim(),
+      notes: quickReservationNotes.trim(), reservation_type: "Event", status: "Pending", created_by: user?.id || null,
+    });
+    if (error) { setDatabaseError(error.message); return; }
+    setQuickReservationOpen(false); setQuickReservationPhone(""); setQuickReservationName("");
+    setQuickReservationGuests("2"); setQuickReservationTable(""); setQuickReservationNotes("");
+    await loadEventData();
+  }
+
+  async function removeEvent() {
+    const { error } = await supabase.from("pros_reservation_events").delete().eq("id", eventId);
+    if (error) { setDatabaseError("Cannot delete an event with reservations. " + error.message); return; }
+    router.push("/reservation");
+  }
+
   const reservationTableRef = useRef<HTMLDivElement | null>(null);
   const uploadInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -689,16 +594,9 @@ export default function EventReservationDetailsPage() {
     });
   }
 
-  function confirmClient(reservationId: string) {
-    const confirmedAt = formatNowDateTime();
-    setConfirmEdits((current) => ({
-      ...current,
-      [reservationId]: confirmedAt,
-    }));
-    setConfirmHistoryEdits((current) => ({
-      ...current,
-      [reservationId]: [...(current[reservationId] ?? []), confirmedAt],
-    }));
+  async function confirmClient(reservationId: string) {
+    const { data: { user } } = await supabase.auth.getUser();
+    await updateReservation(reservationId, { confirmed_at: new Date().toISOString(), confirmed_by: user?.id || null });
   }
 
   function getConfirmHistory(reservation: EventReservation) {
@@ -708,20 +606,13 @@ export default function EventReservationDetailsPage() {
     ];
   }
 
-  function updateStatus(
-    reservationId: string,
-    status: EventReservation["status"],
-    reason?: string,
-  ) {
-    setStatusEdits((current) => ({
-      ...current,
-      [reservationId]: {
-        status,
-        arrivedAt: status === "Arrived" ? formatNowDateTime() : undefined,
-        reason,
-      },
-    }));
-    setStatusReservation(null);
+  async function updateStatus(reservationId: string, status: EventReservation["status"], reason?: string) {
+    const original = reservations.find((row) => row.id === reservationId);
+    const ok = await updateReservation(reservationId, {
+      status, arrived_at: status === "Arrived" ? new Date().toISOString() : null,
+      ...(reason ? { notes: [original?.notes, `Reason: ${reason}`].filter(Boolean).join(" ") } : {}),
+    });
+    if (ok) setStatusReservation(null);
   }
 
   const rows = useMemo(
@@ -790,14 +681,12 @@ export default function EventReservationDetailsPage() {
 
   const firstLetterTracker = new Set<string>();
 
-  if (accessStatus !== "allowed") {
-    return (
-      <main className="min-h-screen bg-[#fbf5ef]" />
-    );
-  }
+  if (accessStatus !== "allowed" || dbLoading) return <main className="min-h-screen bg-[#fff8f1] p-6 text-[#2b211f]">Loading event reservations…</main>;
+  if (databaseError && !liveEvent) return <main className="min-h-screen bg-[#fff8f1] p-6 text-red-800">{databaseError} <button onClick={() => router.push("/reservation")} className="ml-3 underline">Back</button></main>;
 
   return (
     <main className="min-h-screen overflow-x-hidden bg-[#fbf5ef] text-[#22110f]">
+      {databaseError ? <div role="alert" className="fixed left-4 right-4 top-4 z-[100] rounded-xl bg-red-100 p-3 text-sm font-bold text-red-900">{databaseError} <button type="button" className="ml-2 underline" onClick={() => setDatabaseError(null)}>Dismiss</button></div> : null}
       <div className="pointer-events-none fixed inset-0 bg-[radial-gradient(circle_at_15%_10%,rgba(255,217,82,0.18),transparent_28%),radial-gradient(circle_at_85%_18%,rgba(166,93,82,0.15),transparent_26%),linear-gradient(135deg,#fff8f1_0%,#fbf2eb_46%,#f5e4dc_100%)]" />
 
       <div className="relative z-10 mx-auto flex min-h-screen w-full max-w-[1480px] flex-col px-4 py-3 sm:px-8 lg:px-14 lg:py-5">
@@ -1126,6 +1015,7 @@ export default function EventReservationDetailsPage() {
                           }}
                           className="mx-auto h-8 w-14 rounded-xl border border-[#ead6ce] bg-white px-2 text-center text-[13px] font-black text-[#2b211f] outline-none transition focus:border-[#ffdb57]"
                           aria-label={`Edit guests for ${reservation.fullName}`}
+                          onBlur={() => void updateReservation(reservation.id, { guest_count: guestEdits[reservation.id] ?? reservation.guests })}
                         />
                       </td>
                       <td className="hidden px-3 py-2 sm:table-cell">
@@ -1140,6 +1030,7 @@ export default function EventReservationDetailsPage() {
                           }
                           className="h-8 w-[112px] rounded-xl border border-[#ead6ce] bg-white px-3 text-[12px] font-black text-[#2b211f] outline-none transition focus:border-[#ffdb57]"
                           aria-label={`Edit table for ${reservation.fullName}`}
+                          onBlur={() => void updateReservation(reservation.id, { table_label: tableEdits[reservation.id] ?? reservation.table })}
                         />
                       </td>
                       <td className="hidden px-3 py-2 text-center sm:table-cell">
@@ -1217,6 +1108,7 @@ export default function EventReservationDetailsPage() {
                     }
                     className="mt-2 h-9 w-full rounded-xl border border-[#ead6ce] bg-white px-3 text-[14px] font-black text-[#2b211f] outline-none transition focus:border-[#ffdb57]"
                     aria-label="Edit client name"
+                    onBlur={() => void updateReservation(selectedReservation.id, { full_name: nameEdits[selectedReservation.id] ?? selectedReservation.fullName })}
                   />
                 </label>
               </div>
@@ -1244,6 +1136,7 @@ export default function EventReservationDetailsPage() {
                   }
                   className="mt-2 h-9 w-full rounded-xl border border-[#ead6ce] bg-white px-3 text-[14px] font-black text-[#2b211f] outline-none transition focus:border-[#ffdb57]"
                   aria-label="Edit reservation phone number"
+                  onBlur={() => void updateReservation(selectedReservation.id, { phone: phoneEdits[selectedReservation.id] ?? selectedReservation.phone })}
                 />
               </label>
               <label className="rounded-[18px] border border-[#ead6ce] bg-white/75 p-4">
@@ -1262,6 +1155,7 @@ export default function EventReservationDetailsPage() {
                   }}
                   className="mt-2 h-9 w-full rounded-xl border border-[#ead6ce] bg-white px-3 text-[14px] font-black text-[#2b211f] outline-none transition focus:border-[#ffdb57]"
                   aria-label="Edit reservation guest count"
+                  onBlur={() => void updateReservation(selectedReservation.id, { guest_count: guestEdits[selectedReservation.id] ?? selectedReservation.guests })}
                 />
               </label>
               <label className="rounded-[18px] border border-[#ead6ce] bg-white/75 p-4">
@@ -1277,6 +1171,7 @@ export default function EventReservationDetailsPage() {
                   }
                   className="mt-2 h-9 w-full rounded-xl border border-[#ead6ce] bg-white px-3 text-[14px] font-black text-[#2b211f] outline-none transition focus:border-[#ffdb57]"
                   aria-label="Edit reservation table"
+                  onBlur={() => void updateReservation(selectedReservation.id, { table_label: tableEdits[selectedReservation.id] ?? selectedReservation.table })}
                 />
               </label>
               <div className="rounded-[18px] border border-[#ead6ce] bg-white/75 p-4">
@@ -1316,7 +1211,7 @@ export default function EventReservationDetailsPage() {
                   History
                 </span>
                 <span className="text-[13px] font-black text-[#2b211f]">
-                  15 bookings
+                  {rows.length} bookings
                 </span>
                 <span className="rounded-full bg-[#ffe1df] px-3 py-1.5 text-[12px] font-black text-[#9a4038]">
                   3 No Show
@@ -1454,7 +1349,7 @@ export default function EventReservationDetailsPage() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setEventEditOpen(false)}
+                  onClick={() => void saveEvent()}
                   className="rounded-[16px] bg-[#ffdb57] px-5 py-3 text-[12px] font-black uppercase tracking-[0.1em] text-[#2b211f] shadow-lg shadow-[#d6a83f]/20 transition hover:scale-[1.02]"
                 >
                   Save event
@@ -1554,7 +1449,7 @@ export default function EventReservationDetailsPage() {
               </button>
               <button
                 type="button"
-                onClick={() => setQuickReservationOpen(false)}
+                onClick={() => void addEventReservation()}
                 className="rounded-[16px] bg-[#ffdb57] px-5 py-3 text-[12px] font-black uppercase tracking-[0.1em] text-[#2b211f] shadow-lg shadow-[#d6a83f]/20 transition hover:scale-[1.02]"
               >
                 Save reservation
@@ -1589,7 +1484,7 @@ export default function EventReservationDetailsPage() {
               </button>
               <button
                 type="button"
-                onClick={() => router.push('/reservation')}
+                onClick={() => void removeEvent()}
                 className="rounded-[16px] bg-[#ffe0dc] px-5 py-3 text-[12px] font-black uppercase tracking-[0.1em] text-[#9a332b] transition hover:scale-[1.02]"
               >
                 Delete event

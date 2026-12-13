@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import AdminMobileHeader from "@/components/AdminMobileHeader";
@@ -9,6 +9,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock3,
+  Plus,
   Share2,
   Star,
   Table2,
@@ -17,7 +18,7 @@ import {
   X,
 } from "lucide-react";
 
-const RESERVATION_ALLOWED_ROLES = new Set(["admin", "staff", "master_admin", "master-admin", "master admin"]);
+const RESERVATION_ALLOWED_ROLES = new Set(["admin", "staff", "supervisor", "manager", "master_admin", "master-admin", "master admin"]);
 
 function normalizeReservationRole(value?: string | null) {
   return String(value ?? "")
@@ -31,50 +32,19 @@ function isReservationAllowedRole(value?: string | null) {
   return (
     RESERVATION_ALLOWED_ROLES.has(role) ||
     role.includes("admin") ||
-    role.includes("staff")
+    role.includes("staff") || role.includes("supervisor") || role.includes("manager")
   );
 }
 
 async function getReservationAccessRole(supabase: ReturnType<typeof createClient>) {
-  const { data: userResult } = await supabase.auth.getUser();
-  const user = userResult.user;
+  const { data: { user }, error: authError } = await supabase.auth.getUser();
+  if (authError || !user) return { allowed: false, reason: "no-user" as const };
 
-  if (!user) return { allowed: false, reason: "no-user" as const };
-
-  let role = normalizeReservationRole(user.app_metadata?.role ?? user.user_metadata?.role);
-
-  try {
-    const { data: profileById } = await supabase
-      .from("profiles")
-      .select("role,user_role,type")
-      .eq("id", user.id)
-      .maybeSingle();
-
-    role = normalizeReservationRole(profileById?.role ?? profileById?.user_role ?? profileById?.type ?? role);
-  } catch {
-    // Keep metadata role fallback when the profiles table is unavailable.
-  }
-
-  if (!role) {
-    try {
-      const { data: profileByUserId } = await supabase
-        .from("profiles")
-        .select("role,user_role,type")
-        .eq("user_id", user.id)
-        .maybeSingle();
-
-      role = normalizeReservationRole(profileByUserId?.role ?? profileByUserId?.user_role ?? profileByUserId?.type ?? role);
-    } catch {
-      // Some projects use id instead of user_id. Keep the current fallback.
-    }
-  }
-
-  // If the user is authenticated but the client cannot read a role because of RLS
-  // or a different profile schema, allow the page to load instead of creating a
-  // login <-> reservation redirect loop. Explicit non-staff roles are still blocked.
-  if (!role) return { allowed: true, reason: "role" as const };
-
-  return { allowed: isReservationAllowedRole(role), reason: "role" as const };
+  // Always trust the database role, not user-editable auth metadata.
+  const { data: profile, error: profileError } = await supabase
+    .from("profiles").select("role").eq("id", user.id).maybeSingle();
+  if (profileError || !profile?.role) return { allowed: false, reason: "role" as const };
+  return { allowed: isReservationAllowedRole(profile.role), reason: "role" as const };
 }
 
 type EventItem = {
@@ -93,6 +63,9 @@ type EventItem = {
   pinned?: boolean;
 };
 
+type ReservationType = "Birthday" | "Kids' Birthday" | "Regular Booking" | "Sports Game" | "Special Occasion" | "Event";
+const RESERVATION_TYPES: ReservationType[] = ["Birthday", "Kids' Birthday", "Regular Booking", "Sports Game", "Special Occasion"];
+
 type Reservation = {
   id: string;
   time: string;
@@ -102,111 +75,24 @@ type Reservation = {
   table: string;
   status: "Confirmed" | "Arrived" | "Late" | "No Show" | "Pending" | "Cancelled";
   confirmedAt?: string;
+  confirmedBy?: string;
+  reservationType?: ReservationType;
+  eventId?: string;
+  eventTitle?: string;
+  dateValue?: string;
   arrivedAt?: string;
+  notes?: string;
 };
-
-const upcomingEvents: EventItem[] = [
-  {
-    id: "rayfoun-live-night",
-    title: "Rayfoun Live Night",
-    subtitle: "Dinner, drinks, music, and mountain views",
-    description:
-      "Reserve a table for a relaxed PRO's Rayfoun evening with food, drinks, music, and mountain views.",
-    dateLabel: "Tue 13",
-    dateValue: "2026-06-13",
-    timeLabel: "17:00",
-    seats: "42 seats left",
-    price: "Free entry",
-    image:
-      "https://images.unsplash.com/photo-1517248135467-4c7edcad34c4?auto=format&fit=crop&w=1200&q=80",
-    guests: "42 guests",
-    tables: "5/20 tables",
-  },
-  {
-    id: "sunset-dinner",
-    title: "Sunset Dinner",
-    subtitle: "Golden hour terrace reservations",
-    description:
-      "A cozy dinner setup for friends, families, and groups on the Rayfoun terrace.",
-    dateLabel: "Mon 29",
-    dateValue: "2026-06-29",
-    timeLabel: "20:30",
-    seats: "18 seats left",
-    price: "Reservation only",
-    image:
-      "https://images.unsplash.com/photo-1555396273-367ea4eb4db5?auto=format&fit=crop&w=1200&q=80",
-    guests: "18 guests",
-    tables: "8/20 tables",
-    pinned: true,
-  },
-  {
-    id: "football-night",
-    title: "Football Night",
-    subtitle: "Big screen match night",
-    description:
-      "Book your table for game night with food, drinks, and PRO's match atmosphere.",
-    dateLabel: "Fri 03",
-    dateValue: "2026-07-03",
-    timeLabel: "22:00",
-    seats: "24 seats left",
-    price: "Free entry",
-    image:
-      "https://images.unsplash.com/photo-1522778119026-d647f0596c20?auto=format&fit=crop&w=1200&q=80",
-    guests: "24 guests",
-    tables: "11/20 tables",
-  },
-];
-
-const reservations: Reservation[] = [
-  {
-    id: "r1",
-    time: "10:00",
-    fullName: "Wissam Mantoufeh",
-    phone: "76 720 277",
-    guests: 4,
-    table: "Indoor 12",
-    status: "Confirmed",
-  },
-  {
-    id: "r2",
-    time: "12:30",
-    fullName: "Rony Haddad",
-    phone: "03 445 122",
-    guests: 8,
-    table: "VIP Sofa",
-    status: "Late",
-  },
-  {
-    id: "r3",
-    time: "15:00",
-    fullName: "Maya Karam",
-    phone: "71 840 221",
-    guests: 3,
-    table: "Terrace 5",
-    status: "Pending",
-  },
-  {
-    id: "r4",
-    time: "20:30",
-    fullName: "Karim Saab",
-    phone: "81 112 774",
-    guests: 6,
-    table: "Lounge 3",
-    status: "No Show",
-  },
-  {
-    id: "r5",
-    time: "23:00",
-    fullName: "Nour Hajj",
-    phone: "70 665 901",
-    guests: 5,
-    table: "Indoor 9",
-    status: "Confirmed",
-  },
-];
 
 function formatDateValueLocal(date: Date) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+}
+
+function shiftReservationDate(value: string, offsetDays: number) {
+  const date = new Date(`${value}T12:00:00`);
+  if (Number.isNaN(date.getTime())) return value;
+  date.setDate(date.getDate() + offsetDays);
+  return formatDateValueLocal(date);
 }
 
 function getTodayDateValue() {
@@ -328,7 +214,7 @@ function scrollByAmount(
   });
 }
 
-function buildMonthDays(selectedDate: string) {
+function buildMonthDays(selectedDate: string, reservations: Reservation[]) {
   const base = new Date(`${selectedDate}T00:00:00`);
   const year = base.getFullYear();
   const month = base.getMonth();
@@ -347,11 +233,8 @@ function buildMonthDays(selectedDate: string) {
   }
 
   for (let day = 1; day <= lastDay.getDate(); day += 1) {
-    const total = reservations.filter((reservation) => {
-      const reservationDay = Number(reservation.id.replace(/\D/g, "")) || 1;
-      return ((reservationDay + day) % 5) + 1 > 3 ? day % 4 : day % 3;
-    }).length;
     const dateValue = `${year}-${String(month + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+    const total = reservations.filter((reservation) => reservation.dateValue === dateValue).length;
     cells.push({ key: dateValue, day, total, dateValue });
   }
 
@@ -499,13 +382,23 @@ export default function ReservationPage() {
     "table",
   );
   const [eventView, setEventView] = useState<"list" | "month">("list");
+  const [eventDateFilter, setEventDateFilter] = useState<string | null>(null);
   const [reservationModalOpen, setReservationModalOpen] = useState(false);
   const [shareFallbackOpen, setShareFallbackOpen] = useState(false);
   const [eventCreationModalOpen, setEventCreationModalOpen] = useState(false);
   const [createEventFavorite, setCreateEventFavorite] = useState(false);
   const [selectedEvent, setSelectedEvent] = useState<EventItem | null>(null);
-  const [bookingRows, setBookingRows] = useState<Reservation[]>(reservations);
+  const [mobileEventDetails, setMobileEventDetails] = useState<EventItem | null>(null);
+  const [bookingRows, setBookingRows] = useState<Reservation[]>([]);
+  const [upcomingEvents, setUpcomingEvents] = useState<EventItem[]>([]);
+  const [databaseError, setDatabaseError] = useState<string | null>(null);
+  const [dbLoading, setDbLoading] = useState(true);
+  const [newEvent, setNewEvent] = useState({ title: "", description: "", date: selectedDate, time: selectedTime, guests: "", tables: "" });
   const [selectedBooking, setSelectedBooking] = useState<Reservation | null>(null);
+  const [bookingSaveError, setBookingSaveError] = useState<string | null>(null);
+  const [confirmationUserName, setConfirmationUserName] = useState("Staff");
+  const [newBooking, setNewBooking] = useState({ fullName: "", phone: "", guests: 2, table: "", notes: "", reservationType: "Regular Booking" as ReservationType });
+  const [newBookingError, setNewBookingError] = useState<string | null>(null);
   const [statusBooking, setStatusBooking] = useState<Reservation | null>(null);
   const dateRef = useRef<HTMLDivElement | null>(null);
   const timeRef = useRef<HTMLDivElement | null>(null);
@@ -539,6 +432,19 @@ export default function ReservationPage() {
   }, [router, supabase]);
 
   useEffect(() => {
+    let active = true;
+    async function loadConfirmationUser() {
+      const { data: { user } } = await supabase.auth.getUser();
+      if (!user) return;
+      const { data: profile } = await supabase.from("profiles").select("full_name,email").eq("id", user.id).maybeSingle();
+      const name = String(profile?.full_name || profile?.email || user.user_metadata?.full_name || "Staff").trim();
+      if (active) setConfirmationUserName(name || "Staff");
+    }
+    void loadConfirmationUser();
+    return () => { active = false; };
+  }, [supabase]);
+
+  useEffect(() => {
     const selectedDateButton =
       dateRef.current?.querySelector<HTMLButtonElement>(
         `[data-date-value="${selectedDate}"]`,
@@ -564,22 +470,129 @@ export default function ReservationPage() {
       .toUpperCase();
   }, [dates, selectedDate]);
 
-  const monthDays = useMemo(() => buildMonthDays(selectedDate), [selectedDate]);
+  const monthDays = useMemo(() => buildMonthDays(selectedDate, bookingRows), [selectedDate, bookingRows]);
   const monthTitle = useMemo(() => getMonthTitle(selectedDate), [selectedDate]);
   const totalGuests = useMemo(
     () =>
-      reservations.reduce((sum, reservation) => sum + reservation.guests, 0),
-    [],
+      bookingRows.filter((booking) => (booking.dateValue || todayValue) === selectedDate).reduce((sum, reservation) => sum + reservation.guests, 0),
+    [bookingRows, selectedDate, todayValue],
   );
   const totalTables = useMemo(
-    () => new Set(reservations.map((reservation) => reservation.table)).size,
-    [],
+    () => new Set(bookingRows.filter((booking) => (booking.dateValue || todayValue) === selectedDate).map((reservation) => reservation.table)).size,
+    [bookingRows, selectedDate, todayValue],
   );
 
-  function updateBookingRow(id: string, updates: Partial<Reservation>) {
-    setBookingRows((rows) =>
-      rows.map((row) => (row.id === id ? { ...row, ...updates } : row)),
-    );
+  const loadLiveData = useCallback(async () => {
+    setDbLoading(true);
+    const [{ data: eventData, error: eventError }, { data: bookingData, error: bookingError }] = await Promise.all([
+      supabase.from("pros_reservation_events").select("*").order("event_date", { ascending: true }).limit(1500),
+      supabase.from("pros_reservations").select("*").order("reservation_date", { ascending: false }).limit(5000),
+    ]);
+    if (eventError || bookingError) {
+      setDatabaseError(eventError?.message || bookingError?.message || "Database unavailable");
+      setDbLoading(false);
+      return;
+    }
+    const mappedEvents: EventItem[] = (eventData || []).map((row) => ({
+      id: row.id, title: row.title, subtitle: row.subtitle || "", description: row.description || "",
+      dateValue: row.event_date, dateLabel: new Date(`${row.event_date}T12:00:00`).toLocaleDateString("en-US", { weekday: "short", day: "2-digit" }),
+      timeLabel: String(row.event_time).slice(0, 5),
+      seats: `${row.capacity_guests ?? 0} guests`, price: row.price_label || "Reservation only",
+      image: row.image_url || "", guests: `${row.capacity_guests ?? 0} guests`,
+      tables: `${row.capacity_tables ?? 0} tables`, pinned: !!row.pinned,
+    }));
+    const eventById = new Map(mappedEvents.map((event) => [event.id, event]));
+    const confirmerIds = [...new Set((bookingData || []).map((row) => row.confirmed_by).filter(Boolean))];
+    const { data: confirmerProfiles } = confirmerIds.length
+      ? await supabase.from("profiles").select("id,full_name,email").in("id", confirmerIds)
+      : { data: [] as Array<{ id: string; full_name: string | null; email: string | null }> };
+    const confirmerById = new Map((confirmerProfiles || []).map((person) => [person.id, person.full_name || person.email || "Staff"]));
+    const mappedBookings: Reservation[] = (bookingData || []).map((row) => ({
+      id: row.id, eventId: row.event_id || undefined, eventTitle: eventById.get(row.event_id)?.title,
+      dateValue: row.reservation_date, time: String(row.reservation_time).slice(0, 5),
+      fullName: row.full_name, phone: row.phone, guests: row.guest_count,
+      table: row.table_label || "", status: row.status, reservationType: row.reservation_type,
+      notes: row.notes || "", confirmedAt: row.confirmed_at || undefined,
+      confirmedBy: confirmerById.get(row.confirmed_by) || undefined,
+      arrivedAt: row.arrived_at ? new Date(row.arrived_at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }) : undefined,
+    }));
+    setUpcomingEvents(mappedEvents);
+    setBookingRows(mappedBookings);
+    setDatabaseError(null);
+    setDbLoading(false);
+  }, [supabase]);
+
+  useEffect(() => {
+    if (accessStatus !== "allowed") return;
+    void loadLiveData();
+    const refresh = () => { if (document.visibilityState === "visible") void loadLiveData(); };
+    window.addEventListener("focus", refresh);
+    const interval = window.setInterval(refresh, 30000);
+    return () => { window.removeEventListener("focus", refresh); window.clearInterval(interval); };
+  }, [accessStatus, loadLiveData]);
+
+  async function saveBookingChanges() {
+    if (!selectedBooking) return;
+    const draft = { ...selectedBooking, fullName: selectedBooking.fullName.trim(), phone: selectedBooking.phone.trim(), table: selectedBooking.table.trim(), notes: selectedBooking.notes?.trim() || "" };
+    if (!draft.fullName || !draft.phone || !draft.time || !Number.isInteger(draft.guests) || draft.guests < 1) {
+      setBookingSaveError("Enter a name, phone, valid time, and at least one guest."); return;
+    }
+    const { error } = await supabase.from("pros_reservations").update({
+      full_name: draft.fullName, phone: draft.phone, guest_count: draft.guests,
+      table_label: draft.table, notes: draft.notes, reservation_date: draft.dateValue || selectedDate,
+      reservation_time: draft.time, reservation_type: draft.eventId ? "Event" : draft.reservationType || "Regular Booking",
+    }).eq("id", draft.id);
+    if (error) { setBookingSaveError(error.message); return; }
+    setBookingSaveError(null); setSelectedBooking(null); await loadLiveData();
+  }
+
+  async function updateBookingRow(id: string, updates: Partial<Reservation>) {
+    const data: Record<string, unknown> = {};
+    if (updates.status !== undefined) data.status = updates.status;
+    if (updates.arrivedAt !== undefined) data.arrived_at = new Date().toISOString();
+    if (updates.confirmedAt !== undefined) data.confirmed_at = new Date().toISOString();
+    if (updates.confirmedBy !== undefined) {
+      const { data: { user } } = await supabase.auth.getUser();
+      data.confirmed_by = user?.id || null;
+    }
+    const { error } = await supabase.from("pros_reservations").update(data).eq("id", id);
+    if (error) { setDatabaseError(error.message); return; }
+    setBookingRows((rows) => rows.map((row) => row.id === id ? { ...row, ...updates } : row));
+    setDatabaseError(null);
+  }
+
+  async function saveNewReservation() {
+    const draft = { fullName: newBooking.fullName.trim(), phone: newBooking.phone.trim(), guests: Number(newBooking.guests), table: newBooking.table.trim(), notes: newBooking.notes.trim() };
+    if (!draft.fullName || !draft.phone || !Number.isInteger(draft.guests) || draft.guests < 1) {
+      setNewBookingError("Enter a name, phone number, and at least one guest."); return;
+    }
+    const { data: { user } } = await supabase.auth.getUser();
+    const { error } = await supabase.from("pros_reservations").insert({
+      event_id: selectedEvent?.id || null, reservation_date: selectedEvent ? getEventDateValue(selectedEvent, selectedDate) : selectedDate,
+      reservation_time: selectedEvent?.timeLabel || selectedTime, full_name: draft.fullName, phone: draft.phone,
+      guest_count: draft.guests, table_label: draft.table, notes: draft.notes,
+      reservation_type: selectedEvent ? "Event" : newBooking.reservationType,
+      status: "Pending", created_by: user?.id || null,
+    });
+    if (error) { setNewBookingError(error.message); return; }
+    setNewBooking({ fullName: "", phone: "", guests: 2, table: "", notes: "", reservationType: "Regular Booking" });
+    setNewBookingError(null); setReservationModalOpen(false); setSelectedEvent(null);
+    setActiveSection("bookings"); setReservationView("table"); await loadLiveData();
+  }
+
+  async function saveNewEvent() {
+    if (!newEvent.title.trim() || !newEvent.date || !newEvent.time) { setDatabaseError("Event title, date and time are required."); return; }
+    const { data: { user } } = await supabase.auth.getUser();
+    const slug = `${newEvent.title.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "event"}-${Date.now()}`;
+    const { error } = await supabase.from("pros_reservation_events").insert({
+      slug, title: newEvent.title.trim(), description: newEvent.description.trim(), event_date: newEvent.date,
+      event_time: newEvent.time, capacity_guests: Math.max(0, Number(newEvent.guests) || 0),
+      capacity_tables: Math.max(0, Number((newEvent.tables || "").split("/").pop()) || 0),
+      pinned: createEventFavorite, created_by: user?.id || null,
+    });
+    if (error) { setDatabaseError(error.message); return; }
+    setEventCreationModalOpen(false); setNewEvent({ title: "", description: "", date: selectedDate, time: selectedTime, guests: "", tables: "" });
+    setDatabaseError(null); await loadLiveData();
   }
 
   function getConfirmStamp() {
@@ -620,7 +633,7 @@ export default function ReservationPage() {
         const numericGuests = Number(event.guests.replace(/\D/g, "")) || 0;
         return sum + numericGuests;
       }, 0),
-    [],
+    [upcomingEvents],
   );
   const sortedEvents = useMemo(
     () =>
@@ -632,7 +645,17 @@ export default function ReservationPage() {
         const secondDateTime = `${getEventDateValue(secondEvent, selectedDate)}T${secondEvent.timeLabel}`;
         return firstDateTime.localeCompare(secondDateTime);
       }),
-    [selectedDate],
+    [selectedDate, upcomingEvents],
+  );
+  const displayedEvents = useMemo(
+    () => eventDateFilter
+      ? sortedEvents.filter((event) => getEventDateValue(event, selectedDate) === eventDateFilter)
+      : sortedEvents,
+    [eventDateFilter, selectedDate, sortedEvents],
+  );
+  const displayedEventGuests = displayedEvents.reduce(
+    (sum, event) => sum + (Number(event.guests.replace(/\D/g, "")) || 0),
+    0,
   );
   const activeEvents = useMemo(
     () =>
@@ -654,20 +677,29 @@ export default function ReservationPage() {
   const hasEvents = upcomingEvents.length > 0;
   const hasActiveEvents = activeEvents.length > 0;
 
-  useEffect(() => {
-    if (selectedDate < todayValue) {
-      setSelectedDate(todayValue);
-    }
-  }, [selectedDate, todayValue]);
 
-  useEffect(() => {
-    if (!hasEvents && activeSection === "events") {
-      setActiveSection("bookings");
-    }
-  }, [activeSection, hasEvents]);
+  const selectedDateBookingRows = useMemo(() => {
+    const regular = bookingRows.filter((row) => (row.dateValue || todayValue) === selectedDate);
+    const eventSummaries: Reservation[] = upcomingEvents
+      .filter((event) => getEventDateValue(event, selectedDate) === selectedDate)
+      .map((event) => ({
+        id: `event-summary-${event.id}`,
+        dateValue: selectedDate,
+        time: event.timeLabel,
+        fullName: `Event: ${event.title}`,
+        phone: "—",
+        guests: Number(event.guests.replace(/\D/g, "")) || 0,
+        table: event.tables,
+        status: "Confirmed" as const,
+        reservationType: "Event" as const,
+        eventId: event.id,
+        eventTitle: event.title,
+      }));
+    return [...regular, ...eventSummaries].sort((a, b) => a.time.localeCompare(b.time));
+  }, [bookingRows, selectedDate, todayValue, upcomingEvents]);
 
   function getSelectedDateRows() {
-    return bookingRows;
+    return selectedDateBookingRows;
   }
 
   function getSelectedDateExcelFile() {
@@ -777,6 +809,7 @@ export default function ReservationPage() {
       <div className="pointer-events-none fixed inset-0 bg-[radial-gradient(circle_at_15%_10%,rgba(255,217,82,0.18),transparent_28%),radial-gradient(circle_at_85%_18%,rgba(166,93,82,0.15),transparent_26%),linear-gradient(135deg,#fff8f1_0%,#fbf2eb_46%,#f5e4dc_100%)]" />
 
       <div className="relative z-10 mx-auto flex min-h-screen w-full max-w-[1480px] flex-col px-4 py-3 sm:px-8 lg:px-14 lg:py-5">
+        {databaseError ? <div role="alert" className="mb-3 rounded-xl border border-red-300 bg-red-100 p-3 text-sm font-bold text-red-900">Database error: {databaseError}</div> : null}
         <div className="mb-4 bg-transparent lg:mb-6">
           <AdminMobileHeader />
         </div>
@@ -810,7 +843,7 @@ export default function ReservationPage() {
             </div>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="hidden items-center gap-3 sm:flex">
             <button
               type="button"
               onClick={openSharePopup}
@@ -838,8 +871,135 @@ export default function ReservationPage() {
           </div>
         </section>
 
+        {/* Mobile-only booking workflow. Desktop and tablet keep their complete tables/calendars. */}
+        <section className="mb-6 space-y-4 sm:hidden" aria-label="Mobile reservation manager">
+          <div className="rounded-[22px] border border-[#ead6ce] bg-white/85 p-4 shadow-sm">
+            <div className="flex items-center justify-between gap-3">
+              <label htmlFor="mobile-reservation-date" className="text-[12px] font-black uppercase tracking-[0.08em] text-[#8f3f38]">Date</label>
+              <div className="flex min-w-0 items-center gap-1.5">
+                <button type="button" aria-label="Previous day" onClick={() => { const day = shiftReservationDate(selectedDate, -1); setSelectedDate(day); setEventDateFilter(day); }} className="grid h-10 w-9 shrink-0 place-items-center rounded-[12px] border border-[#ead6ce] bg-white text-[#2b211f] transition hover:bg-[#fff1cc]"><ChevronLeft size={18} /></button>
+                <input
+                  id="mobile-reservation-date"
+                  type="date"
+                  value={selectedDate}
+                  onChange={(event) => {
+                    if (!event.target.value) return;
+                    setSelectedDate(event.target.value);
+                    setEventDateFilter(event.target.value);
+                  }}
+                  className="w-[136px] min-w-0 rounded-[12px] border border-[#ead6ce] bg-white px-2 py-2.5 text-[12px] font-bold text-[#2b211f] outline-none focus:border-[#ffdb57]"
+                />
+                <button type="button" aria-label="Next day" onClick={() => { const day = shiftReservationDate(selectedDate, 1); setSelectedDate(day); setEventDateFilter(day); }} className="grid h-10 w-9 shrink-0 place-items-center rounded-[12px] border border-[#ead6ce] bg-white text-[#2b211f] transition hover:bg-[#fff1cc]"><ChevronRight size={18} /></button>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                if (activeSection === "events") {
+                  setCreateEventFavorite(false);
+                  setEventCreationModalOpen(true);
+                } else {
+                  setSelectedEvent(null);
+                  setSelectedTime(getCurrentTimeSlot());
+                  setReservationModalOpen(true);
+                }
+              }}
+              className="mt-4 flex w-full items-center justify-center gap-2 rounded-[15px] bg-[#ffdb57] px-4 py-3.5 text-[12px] font-black uppercase tracking-[0.07em] text-[#2b211f] shadow-sm"
+            >
+              <Plus size={17} /> {activeSection === "events" ? "Create Event" : "Add Reservation"}
+            </button>
+          </div>
+
+          <div className="overflow-hidden rounded-[22px] border border-[#ead6ce] bg-white/90 shadow-sm">
+            <div className="flex items-center justify-between gap-3 border-b border-[#eadbd6] px-4 py-3.5">
+              <h2 className="text-[18px] font-black text-[#2b211f]">{activeSection === "events" ? "Events" : "Reservations"}</h2>
+              <span className="text-[11px] font-bold text-[#8a746f]">{selectedDateLabel}</span>
+            </div>
+            {activeSection === "bookings" ? (
+              selectedDateBookingRows.length ? (
+                <div className="divide-y divide-[#eadbd6]">
+                  {selectedDateBookingRows.map((reservation) => (
+                    <div key={reservation.id} className="flex w-full items-center gap-3 px-4 py-3.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (reservation.eventId && reservation.id.startsWith("event-summary-")) {
+                            const event = upcomingEvents.find((item) => item.id === reservation.eventId);
+                            if (event) setMobileEventDetails(event);
+                          } else {
+                            setBookingSaveError(null);
+                            setSelectedBooking(reservation);
+                          }
+                        }}
+                        aria-label={`View details for ${reservation.fullName}`}
+                        className="min-w-0 flex-1 rounded-lg py-1 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#e9bd42]"
+                      >
+                        <div className="truncate text-[14px] font-black text-[#2b211f]">{reservation.fullName}</div>
+                        <div className="mt-1 text-[12px] font-semibold text-[#8a746f]">{reservation.time}</div>
+                      </button>
+                      {reservation.id.startsWith("event-summary-") ? (
+                        <span className={`shrink-0 rounded-full border px-2.5 py-1.5 text-[10px] font-black ${getBookingStatusClass(reservation.status)}`}>{getStatusLabel(reservation)}</span>
+                      ) : (
+                        <button
+                          type="button"
+                          aria-label={`Change status for ${reservation.fullName}, currently ${reservation.status}`}
+                          onClick={() => setStatusBooking(reservation)}
+                          className={`shrink-0 rounded-full border px-2.5 py-2 text-[10px] font-black transition hover:brightness-95 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#e9bd42] ${getBookingStatusClass(reservation.status)}`}
+                        >{getStatusLabel(reservation)}</button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              ) : <p className="px-4 py-8 text-center text-[13px] font-medium text-[#8a746f]">No reservations for this date.</p>
+            ) : (
+              <>
+                <div className="flex justify-end border-b border-[#eadbd6] px-4 py-2">
+                  <button type="button" onClick={() => setEventDateFilter((current) => current ? null : selectedDate)} className="text-[11px] font-black text-[#8f3f38] underline underline-offset-4">
+                    {eventDateFilter ? "Show all events" : "Only selected date"}
+                  </button>
+                </div>
+                {displayedEvents.length ? (
+                  <div className="divide-y divide-[#eadbd6]">
+                    {displayedEvents.map((event) => (
+                      <div key={event.id} className="flex items-center gap-2 px-4 py-3">
+                        <button type="button" onClick={() => setMobileEventDetails(event)} className="min-w-0 flex-1 py-1 text-left">
+                          <div className="truncate text-[14px] font-black text-[#2b211f]">{event.title}</div>
+                          <div className="mt-1 text-[12px] font-semibold text-[#8a746f]">{event.dateLabel} {getEventMonthLabel(event, selectedDate)} · {event.timeLabel}</div>
+                        </button>
+                        <button type="button" onClick={() => { setSelectedEvent(event); setSelectedDate(getEventDateValue(event, selectedDate)); setSelectedTime(event.timeLabel); setReservationModalOpen(true); }} aria-label={`Add reservation to ${event.title}`} className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[#ffdb57] text-[#2b211f]"><Plus size={18}/></button>
+                      </div>
+                    ))}
+                  </div>
+                ) : <p className="px-4 py-8 text-center text-[13px] font-medium text-[#8a746f]">No events for this date.</p>}
+              </>
+            )}
+          </div>
+        </section>
+
+        {mobileEventDetails ? (
+          <div className="fixed inset-0 z-[70] flex items-center justify-center bg-[#2b1714]/50 px-4 py-6 backdrop-blur-sm sm:hidden" onClick={() => setMobileEventDetails(null)}>
+            <div role="dialog" aria-modal="true" aria-label="Event details" className="w-full max-w-[420px] rounded-[24px] border border-[#ead6ce] bg-[#fff9f4] p-5 text-[#2b211f] shadow-2xl" onClick={(event) => event.stopPropagation()}>
+              <div className="flex items-start justify-between gap-3">
+                <h3 className="text-[22px] font-black">{mobileEventDetails.title}</h3>
+                <button type="button" onClick={() => setMobileEventDetails(null)} aria-label="Close event details" className="grid h-9 w-9 shrink-0 place-items-center rounded-full border border-[#ead6ce] bg-white"><X size={18}/></button>
+              </div>
+              <p className="mt-2 text-[13px] font-medium text-[#7a605a]">{mobileEventDetails.subtitle}</p>
+              <div className="mt-4 space-y-2 text-[13px] font-bold">
+                <p>Date: {mobileEventDetails.dateLabel} {getEventMonthLabel(mobileEventDetails, selectedDate)}</p>
+                <p>Time: {mobileEventDetails.timeLabel}</p>
+                <p>Guests: {mobileEventDetails.guests}</p>
+                <p>Tables: {mobileEventDetails.tables}</p>
+              </div>
+              <div className="mt-5 grid grid-cols-2 gap-3">
+                <button type="button" onClick={() => { const event = mobileEventDetails; setMobileEventDetails(null); setSelectedEvent(event); setSelectedDate(getEventDateValue(event, selectedDate)); setSelectedTime(event.timeLabel); setReservationModalOpen(true); }} className="rounded-[13px] bg-[#ffdb57] px-3 py-3 text-[12px] font-black">Add Reservation</button>
+                <button type="button" onClick={() => { const event = mobileEventDetails; setMobileEventDetails(null); openEventDetails(event); }} className="rounded-[13px] border border-[#ead6ce] bg-white px-3 py-3 text-[12px] font-black">Full Details</button>
+              </div>
+            </div>
+          </div>
+        ) : null}
+
         {hasActiveEvents ? (
-        <section className="mb-5">
+        <section className="mb-5 hidden sm:block">
           <div className="grid w-full grid-cols-1 gap-4 md:grid-cols-3">
             {activeEvents.slice(0, 3).map((event, index) => {
               const [eventDayName = "", eventDay = ""] =
@@ -923,7 +1083,7 @@ export default function ReservationPage() {
         ) : null}
         {activeSection === "bookings" ? (
         <>
-        <section className="mb-5 rounded-[24px] border border-[#ead6ce] bg-white/86 p-4 text-[#22110f] shadow-xl shadow-[#9a5048]/10 backdrop-blur-md lg:p-5">
+        <section className="mb-5 hidden rounded-[24px] border border-[#ead6ce] bg-white/86 p-4 sm:block text-[#22110f] shadow-xl shadow-[#9a5048]/10 backdrop-blur-md lg:p-5">
           <div className="mb-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <h2 className="text-[21px] font-black tracking-[-0.035em] text-[#2b211f]">
@@ -1061,8 +1221,8 @@ export default function ReservationPage() {
         </>
         ) : null}
 
-        {hasEvents && activeSection === "events" ? (
-          <section className="mb-10 overflow-hidden rounded-[26px] border border-[#ead6ce] bg-white/88 text-[#2b211f] shadow-xl shadow-[#9a5048]/10 backdrop-blur-md">
+        {activeSection === "events" ? (
+          <section className="mb-10 hidden overflow-hidden rounded-[26px] border border-[#ead6ce] bg-white/88 text-[#2b211f] shadow-xl sm:block shadow-[#9a5048]/10 backdrop-blur-md">
             <div className="grid gap-4 border-b border-[#eadbd6] px-5 py-5 sm:grid-cols-[1fr_auto] sm:items-center lg:px-8">
               {eventView === "month" ? (
                 <div className="inline-flex items-center justify-start gap-3">
@@ -1096,7 +1256,7 @@ export default function ReservationPage() {
                     Events
                   </h2>
                   <p className="text-[12px] font-black uppercase tracking-[0.1em] text-[#8a746f]">
-                    {upcomingEvents.length} events · {totalEventGuests} guests
+                    {displayedEvents.length} events · {displayedEventGuests} guests
                   </p>
                 </div>
               )}
@@ -1105,14 +1265,14 @@ export default function ReservationPage() {
                 <div className="inline-flex rounded-[16px] border border-[#ead6ce] bg-[#fff7f1] p-1">
                   <button
                     type="button"
-                    onClick={() => setEventView("list")}
+                    onClick={() => { setEventDateFilter(null); setEventView("list"); }}
                     className={`rounded-[12px] px-4 py-2.5 text-[11px] font-black uppercase tracking-[0.1em] transition ${eventView === "list" ? "bg-[#ffdb57] text-[#2b211f]" : "text-[#6b5651] hover:bg-white"}`}
                   >
                     List
                   </button>
                   <button
                     type="button"
-                    onClick={() => setEventView("month")}
+                    onClick={() => { setEventDateFilter(null); setEventView("month"); }}
                     className={`rounded-[12px] px-4 py-2.5 text-[11px] font-black uppercase tracking-[0.1em] transition ${eventView === "month" ? "bg-[#ffdb57] text-[#2b211f]" : "text-[#6b5651] hover:bg-white"}`}
                   >
                     Month
@@ -1133,11 +1293,11 @@ export default function ReservationPage() {
                         <th className="px-5 py-3">Time</th>
                         <th className="px-5 py-3">Guests</th>
                         <th className="px-5 py-3">Tables</th>
-                        <th className="px-5 py-3 text-center">Favorite</th>
+                        <th className="px-5 py-3 text-center">Actions</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[#eadbd6]">
-                      {sortedEvents.map((event) => {
+                      {displayedEvents.map((event) => {
                         const eventDateValue = getEventDateValue(event, selectedDate);
                         const eventInPast = isPastDateTime(eventDateValue, event.timeLabel, todayValue);
 
@@ -1178,19 +1338,53 @@ export default function ReservationPage() {
                             {event.tables.replace(/\s*tables/i, "")}
                           </td>
                           <td className="px-5 py-4 text-center">
-                            <span className={`inline-flex h-9 w-9 items-center justify-center rounded-full ${event.pinned ? "bg-[#ffefad] text-[#a67800]" : "bg-[#fff7f1] text-[#b79d95]"}`}>
-                              <Star size={16} fill={event.pinned ? "currentColor" : "none"} />
-                            </span>
+                            <div className="inline-flex items-center justify-center gap-2">
+                              <span
+                                className={`inline-flex h-9 w-9 items-center justify-center rounded-full ${event.pinned ? "bg-[#ffefad] text-[#a67800]" : "bg-[#fff7f1] text-[#b79d95]"}`}
+                                title={event.pinned ? "Favorite event" : "Not a favorite"}
+                                aria-label={event.pinned ? "Favorite event" : "Not a favorite"}
+                              >
+                                <Star size={16} fill={event.pinned ? "currentColor" : "none"} />
+                              </span>
+                              <button
+                                type="button"
+                                onClick={(clickEvent) => {
+                                  clickEvent.stopPropagation();
+                                  setSelectedEvent(event);
+                                  setSelectedDate(getEventDateValue(event, selectedDate));
+                                  setSelectedTime(event.timeLabel);
+                                  setReservationModalOpen(true);
+                                }}
+                                onKeyDown={(keyEvent) => keyEvent.stopPropagation()}
+                                className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-[#e6c13d] bg-[#ffdb57] text-[#2b211f] shadow-sm transition hover:bg-[#ffea94] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#8f3f38]"
+                                title={`Quick add reservation to ${event.title}`}
+                                aria-label={`Quick add reservation to ${event.title}`}
+                              >
+                                <Plus size={18} strokeWidth={2.8} />
+                              </button>
+                            </div>
                           </td>
                         </tr>
                         );
                       })}
                     </tbody>
                   </table>
+                  {displayedEvents.length === 0 ? (
+                    <div className="px-5 py-10 text-center text-[13px] font-semibold text-[#8a746f]">
+                      No events recorded for this date.
+                    </div>
+                  ) : null}
                 </div>
 
                 <div className="flex flex-col gap-4 border-t border-[#eadbd6] px-5 py-5 text-[14px] font-medium text-[#6b5651] sm:flex-row sm:items-center sm:justify-between lg:px-8">
-                  <p>Showing 1 to {upcomingEvents.length} of {upcomingEvents.length} events</p>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <p>Showing {displayedEvents.length} of {upcomingEvents.length} events</p>
+                    {eventDateFilter ? (
+                      <button type="button" onClick={() => setEventDateFilter(null)} className="rounded-xl border border-[#ead6ce] bg-white px-3 py-2 text-[11px] font-black text-[#8f3f38] hover:bg-[#fff8dd]">
+                        {eventDateFilter} · Show all events
+                      </button>
+                    ) : null}
+                  </div>
                   <div className="flex items-center gap-2">
                     <button className="grid h-10 w-10 place-items-center rounded-xl border border-[#ead6ce] bg-white">
                       <ChevronLeft size={18} />
@@ -1222,6 +1416,7 @@ export default function ReservationPage() {
                     const active =
                       cell.day && Number(selectedDate.slice(-2)) === cell.day;
                     const isToday = cell.dateValue === todayValue;
+                    const isPastCalendarDate = Boolean(cell.dateValue && cell.dateValue < todayValue);
                     const eventTotal = cell.dateValue
                       ? upcomingEvents.filter(
                           (event) => getEventDateValue(event, selectedDate) === cell.dateValue,
@@ -1235,18 +1430,20 @@ export default function ReservationPage() {
                         onClick={() => {
                           if (!cell.dateValue) return;
                           setSelectedDate(cell.dateValue);
+                          setEventDateFilter(cell.dateValue);
+                          setEventView("list");
                         }}
-                        className={`relative min-h-[112px] border-b border-r border-[#eadbd6] p-3 transition ${cell.day ? "cursor-pointer bg-white/55 hover:bg-[#fff8dd]" : "cursor-default bg-[#fbf5ef]/70"} ${active ? "bg-[#fff4c8]" : ""} ${isToday ? "ring-1 ring-inset ring-[#9b4439]" : ""}`}
+                        className={`relative min-h-[112px] border-b border-r border-[#eadbd6] p-3 transition ${!cell.day ? "cursor-default bg-[#fbf5ef]/70" : isPastCalendarDate ? "cursor-pointer bg-[#f0e5df]/55 text-[#8a746f] hover:bg-[#e8d9d1]" : "cursor-pointer bg-white/55 hover:bg-[#fff8dd]"} ${active && !isPastCalendarDate ? "bg-[#fff4c8]" : ""} ${isToday ? "ring-1 ring-inset ring-[#9b4439]" : ""}`}
                       >
                         {cell.day ? (
                           <>
                             <span
-                              className={`absolute left-3 top-3 inline-flex min-w-[34px] items-center justify-center rounded-full px-2 py-1 text-[15px] font-black ${isToday ? "bg-[#9b4439] text-white" : "text-[#2b211f]"}`}
+                              className={`absolute left-3 top-3 inline-flex min-w-[34px] items-center justify-center rounded-full px-2 py-1 text-[15px] font-black ${isToday ? "bg-[#9b4439] text-white" : isPastCalendarDate ? "text-[#8a746f]" : "text-[#2b211f]"}`}
                             >
                               {cell.day}
                             </span>
                             <span
-                              className={`mx-auto mt-7 grid h-14 w-14 place-items-center rounded-full text-[24px] font-black ${isToday ? "bg-[#9b4439] text-white" : eventTotal > 0 ? "bg-[#ffdb57] text-[#2b211f]" : "bg-[#f0e5df] text-[#8a746f]"}`}
+                              className={`mx-auto mt-7 grid h-14 w-14 place-items-center rounded-full text-[24px] font-black ${isToday ? "bg-[#9b4439] text-white" : isPastCalendarDate ? "bg-[#e2d7d2] text-[#766963]" : eventTotal > 0 ? "bg-[#ffdb57] text-[#2b211f]" : "bg-[#f0e5df] text-[#8a746f]"}`}
                               aria-label={`${eventTotal} events`}
                             >
                               {eventTotal}
@@ -1263,7 +1460,7 @@ export default function ReservationPage() {
         ) : null}
 
         {activeSection === "bookings" ? (
-          <section className="mb-10 overflow-hidden rounded-[26px] border border-[#ead6ce] bg-white/88 text-[#2b211f] shadow-xl shadow-[#9a5048]/10 backdrop-blur-md">
+          <section className="mb-10 hidden overflow-hidden rounded-[26px] border border-[#ead6ce] bg-white/88 text-[#2b211f] shadow-xl sm:block shadow-[#9a5048]/10 backdrop-blur-md">
             <div className="grid gap-4 border-b border-[#eadbd6] px-5 py-4 sm:grid-cols-[1fr_auto] sm:items-center lg:px-8">
               {reservationView === "month" ? (
                 <div className="inline-flex items-center justify-start gap-3">
@@ -1333,13 +1530,13 @@ export default function ReservationPage() {
                         <th className="w-[78px] px-1 py-2 sm:w-[96px] sm:px-2 sm:py-2.5">Phone</th>
                         <th className="w-[58px] px-1 py-2 text-center sm:w-[64px] sm:px-2 sm:py-2.5">Guests</th>
                         <th className="w-[78px] px-1 py-2 sm:w-[96px] sm:px-2 sm:py-2.5">Table</th>
+                        <th className="w-[88px] px-1 py-2 sm:w-[115px] sm:px-2 sm:py-2.5">Type</th>
                         <th className="w-[86px] px-1 py-2 text-center sm:w-[104px] sm:px-2 sm:py-2.5">Confirm</th>
                         <th className="w-[94px] px-1 py-2 text-center sm:w-[116px] sm:px-2 sm:py-2.5">Status</th>
-                        <th className="w-[26px] px-1 py-2 sm:w-[34px] sm:py-2.5" />
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[#eadbd6]">
-                      {bookingRows.map((reservation) => (
+                      {selectedDateBookingRows.map((reservation) => (
                         <tr
                           key={reservation.id}
                           className="bg-white/50 transition hover:bg-[#fff8ec]"
@@ -1350,7 +1547,12 @@ export default function ReservationPage() {
                           <td className="px-1.5 py-1.5 sm:px-2 sm:py-2">
                             <button
                               type="button"
-                              onClick={() => setSelectedBooking(reservation)}
+                              onClick={() => {
+                                if (reservation.id.startsWith("event-summary-") && reservation.eventId) {
+                                  const event = upcomingEvents.find((item) => item.id === reservation.eventId);
+                                  if (event) openEventDetails(event);
+                                } else setSelectedBooking(reservation);
+                              }}
                               className="block max-w-full truncate text-left text-[10px] font-black leading-none text-[#2b211f] transition hover:text-[#8f3f38] sm:text-[12px]"
                             >
                               {reservation.fullName}
@@ -1375,31 +1577,38 @@ export default function ReservationPage() {
                           <td className="px-1 py-1.5 sm:px-2 sm:py-2">
                             <input
                               value={reservation.table}
+                              readOnly={reservation.id.startsWith("event-summary-")}
                               onChange={(event) =>
                                 updateBookingRow(reservation.id, {
                                   table: event.target.value,
                                 })
                               }
-                              className="h-7 w-full rounded-[10px] border border-[#ead6ce] bg-white px-2 text-[10px] font-black text-[#2b211f] outline-none focus:border-[#ffdb57] sm:h-8 sm:rounded-[12px] sm:px-3 sm:text-[12px]"
+                              className="h-7 w-[86px] max-w-full rounded-[10px] border border-[#ead6ce] bg-white px-2 text-[10px] font-black text-[#2b211f] outline-none focus:border-[#ffdb57] sm:h-8 sm:w-[104px] sm:rounded-[12px] sm:px-2 sm:text-[12px]"
                             />
+                          </td>
+                          <td className="px-1 py-1.5 text-[10px] font-black text-[#2b211f] sm:px-2 sm:py-2 sm:text-[11px]">
+                            {reservation.reservationType === "Event" ? `Event: ${reservation.eventTitle || "Event"}` : reservation.reservationType || "Regular Booking"}
                           </td>
                           <td className="px-1 py-1.5 text-center sm:px-2 sm:py-2">
                             <button
                               type="button"
+                              disabled={reservation.id.startsWith("event-summary-")}
                               onClick={(event) => {
                                 event.stopPropagation();
                                 updateBookingRow(reservation.id, {
-                                  confirmedAt: getConfirmStamp(),
+                                  confirmedAt: getConfirmStamp(), confirmedBy: confirmationUserName,
                                 });
                               }}
                               className="inline-flex h-7 min-w-[70px] items-center justify-center rounded-full border border-[#ead6ce] bg-white px-2 text-[9px] font-black text-[#2b211f] transition hover:bg-[#fff8dd] sm:h-8 sm:min-w-[90px] sm:px-4 sm:text-[11px]"
                             >
                               {reservation.confirmedAt ?? "Confirm"}
+                              {reservation.confirmedBy ? <span className="ml-1 text-[9px] text-[#8f3f38]">· {reservation.confirmedBy}</span> : null}
                             </button>
                           </td>
                           <td className="px-1 py-1.5 text-center sm:px-2 sm:py-2">
                             <button
                               type="button"
+                              disabled={reservation.id.startsWith("event-summary-")}
                               onClick={(event) => {
                                 event.stopPropagation();
                                 if (reservation.status === "Pending") {
@@ -1411,16 +1620,6 @@ export default function ReservationPage() {
                               className={`inline-flex h-7 min-w-[82px] items-center justify-center rounded-full border px-2 text-[9px] font-black sm:h-8 sm:min-w-[100px] sm:px-4 sm:text-[11px] ${getBookingStatusClass(reservation.status)}`}
                             >
                               {getStatusLabel(reservation)}
-                            </button>
-                          </td>
-                          <td className="px-1 py-1.5 text-center sm:px-2 sm:py-2.5">
-                            <button
-                              type="button"
-                              onClick={() => setStatusBooking(reservation)}
-                              className="grid h-6 w-6 place-items-center rounded-full border border-[#ead6ce] bg-white text-[#8f3f38] transition hover:bg-[#ffdb57] sm:h-7 sm:w-7"
-                              aria-label={`Change status for ${reservation.fullName}`}
-                            >
-                              <ChevronRight size={14} />
                             </button>
                           </td>
                         </tr>
@@ -1447,7 +1646,8 @@ export default function ReservationPage() {
                     const active =
                       cell.day && Number(selectedDate.slice(-2)) === cell.day;
                     const isToday = cell.dateValue === todayValue;
-                    const disabledCalendarDate = !cell.day || !cell.dateValue || cell.dateValue < todayValue;
+                    const isPastCalendarDate = Boolean(cell.dateValue && cell.dateValue < todayValue);
+                    const disabledCalendarDate = !cell.day || !cell.dateValue;
                     return (
                       <button
                         key={cell.key}
@@ -1458,7 +1658,7 @@ export default function ReservationPage() {
                           setSelectedDate(cell.dateValue);
                           setReservationView("table");
                         }}
-                        className={`relative min-h-[112px] border-b border-r border-[#eadbd6] p-3 transition ${!cell.day ? "cursor-default bg-[#fbf5ef]/70" : disabledCalendarDate ? "cursor-not-allowed bg-[#f0e5df]/50 opacity-55" : "cursor-pointer bg-white/55 hover:bg-[#fff8dd]"} ${active ? "bg-[#fff4c8]" : ""} ${isToday ? "ring-1 ring-inset ring-[#9b4439]" : ""}`}
+                        className={`relative min-h-[112px] border-b border-r border-[#eadbd6] p-3 transition ${!cell.day ? "cursor-default bg-[#fbf5ef]/70" : isPastCalendarDate ? "cursor-pointer bg-[#f0e5df]/55 text-[#8a746f] hover:bg-[#e8d9d1]" : "cursor-pointer bg-white/55 hover:bg-[#fff8dd]"} ${active ? "ring-2 ring-inset ring-[#9b4439]" : ""} ${isToday ? "ring-1 ring-inset ring-[#9b4439]" : ""}`}
                       >
                         {cell.day ? (
                           <>
@@ -1468,7 +1668,7 @@ export default function ReservationPage() {
                               {cell.day}
                             </span>
                             <span
-                              className={`mx-auto mt-7 grid h-14 w-14 place-items-center rounded-full text-[24px] font-black ${isToday ? "bg-[#9b4439] text-white" : cell.total > 0 ? "bg-[#ffdb57] text-[#2b211f]" : "bg-[#f0e5df] text-[#8a746f]"}`}
+                              className={`mx-auto mt-7 grid h-14 w-14 place-items-center rounded-full text-[24px] font-black ${isToday ? "bg-[#9b4439] text-white" : isPastCalendarDate ? "bg-[#e2d7d2] text-[#766963]" : cell.total > 0 ? "bg-[#ffdb57] text-[#2b211f]" : "bg-[#f0e5df] text-[#8a746f]"}`}
                               aria-label={`${cell.total} reservations`}
                             >
                               {cell.total}
@@ -1518,6 +1718,8 @@ export default function ReservationPage() {
                     <input
                       type="text"
                       placeholder="Event title"
+                      value={newEvent.title}
+                      onChange={(event) => setNewEvent((current) => ({ ...current, title: event.target.value }))}
                       className="w-full rounded-[16px] border border-[#ead6ce] bg-white px-4 py-3 text-[14px] font-bold outline-none transition focus:border-[#ffdb57]"
                     />
                     <button
@@ -1538,6 +1740,8 @@ export default function ReservationPage() {
                   <input
                     type="text"
                     placeholder="Short event description"
+                    value={newEvent.description}
+                    onChange={(event) => setNewEvent((current) => ({ ...current, description: event.target.value }))}
                     className="mt-2 min-h-[46px] w-full rounded-[16px] border border-[#ead6ce] bg-white px-4 py-3 text-left text-[14px] font-bold outline-none transition focus:border-[#ffdb57]"
                   />
                 </label>
@@ -1549,7 +1753,8 @@ export default function ReservationPage() {
                   <input
                     type="date"
                     min={todayValue}
-                    defaultValue={selectedDate}
+                    value={newEvent.date}
+                    onChange={(event) => setNewEvent((current) => ({ ...current, date: event.target.value }))}
                     className="mt-2 min-h-[46px] w-full rounded-[16px] border border-[#ead6ce] bg-white px-4 py-3 text-left text-[14px] font-bold outline-none transition focus:border-[#ffdb57]"
                   />
                 </label>
@@ -1560,7 +1765,8 @@ export default function ReservationPage() {
                   </span>
                   <input
                     type="time"
-                    defaultValue={selectedTime}
+                    value={newEvent.time}
+                    onChange={(event) => setNewEvent((current) => ({ ...current, time: event.target.value }))}
                     className="mt-2 min-h-[46px] w-full rounded-[16px] border border-[#ead6ce] bg-white px-4 py-3 text-left text-[14px] font-bold outline-none transition focus:border-[#ffdb57]"
                   />
                 </label>
@@ -1573,6 +1779,8 @@ export default function ReservationPage() {
                     type="number"
                     min="1"
                     placeholder="40"
+                    value={newEvent.guests}
+                    onChange={(event) => setNewEvent((current) => ({ ...current, guests: event.target.value }))}
                     className="mt-2 min-h-[46px] w-full rounded-[16px] border border-[#ead6ce] bg-white px-4 py-3 text-left text-[14px] font-bold outline-none transition focus:border-[#ffdb57]"
                   />
                 </label>
@@ -1584,6 +1792,8 @@ export default function ReservationPage() {
                   <input
                     type="text"
                     placeholder="8/20"
+                    value={newEvent.tables}
+                    onChange={(event) => setNewEvent((current) => ({ ...current, tables: event.target.value }))}
                     className="mt-2 min-h-[46px] w-full rounded-[16px] border border-[#ead6ce] bg-white px-4 py-3 text-left text-[14px] font-bold outline-none transition focus:border-[#ffdb57]"
                   />
                 </label>
@@ -1591,6 +1801,7 @@ export default function ReservationPage() {
 
               </div>
 
+              {databaseError ? <p role="alert" className="px-6 pb-2 text-[12px] font-bold text-[#a33b30]">{databaseError}</p> : null}
               <div className="flex flex-col-reverse gap-3 border-t border-[#eadbd6] px-6 py-5 sm:flex-row sm:justify-end">
                 <button
                   type="button"
@@ -1601,7 +1812,7 @@ export default function ReservationPage() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setEventCreationModalOpen(false)}
+                  onClick={() => void saveNewEvent()}
                   className="rounded-[16px] bg-[#ffdb57] px-5 py-3 text-[12px] font-black uppercase tracking-[0.12em] text-[#2b211f] shadow-lg shadow-[#d6a83f]/20 transition hover:scale-[1.02]"
                 >
                   Save event
@@ -1611,13 +1822,15 @@ export default function ReservationPage() {
           </div>
         ) : null}
 
+        {databaseError ? <p role="alert" className="mx-auto mb-3 max-w-md rounded-lg bg-red-100 px-4 py-3 text-sm font-bold text-red-800">Database: {databaseError}</p> : null}
+        {dbLoading && accessStatus === "allowed" ? <p className="text-center text-sm">Loading reservations…</p> : null}
         {reservationModalOpen ? (
           <div
             className="fixed inset-0 z-50 grid place-items-center bg-[#2b1714]/45 px-4 py-6 backdrop-blur-sm"
             onClick={() => setReservationModalOpen(false)}
           >
             <div
-              className="w-full max-w-[620px] overflow-hidden rounded-[28px] border border-[#ead6ce] bg-[#fff9f4] text-[#2b211f] shadow-2xl shadow-[#5f2b26]/25"
+              className="max-h-[90vh] w-full max-w-[620px] overflow-y-auto rounded-[28px] border border-[#ead6ce] bg-[#fff9f4] text-[#2b211f] shadow-2xl shadow-[#5f2b26]/25"
               onClick={(event) => event.stopPropagation()}
             >
               <div className="flex items-start justify-between gap-4 border-b border-[#eadbd6] px-6 py-5">
@@ -1660,6 +1873,8 @@ export default function ReservationPage() {
                   <input
                     type="tel"
                     placeholder="Phone number"
+                    value={newBooking.phone}
+                    onChange={(event) => setNewBooking((current) => ({ ...current, phone: event.target.value }))}
                     className="mt-2 min-h-[46px] w-full rounded-[16px] border border-[#ead6ce] bg-white px-4 py-3 text-left text-[14px] font-bold outline-none transition focus:border-[#ffdb57]"
                   />
                 </label>
@@ -1671,6 +1886,8 @@ export default function ReservationPage() {
                   <input
                     type="text"
                     placeholder="Customer name"
+                    value={newBooking.fullName}
+                    onChange={(event) => setNewBooking((current) => ({ ...current, fullName: event.target.value }))}
                     className="mt-2 min-h-[46px] w-full rounded-[16px] border border-[#ead6ce] bg-white px-4 py-3 text-left text-[14px] font-bold outline-none transition focus:border-[#ffdb57]"
                   />
                 </label>
@@ -1683,6 +1900,8 @@ export default function ReservationPage() {
                     type="number"
                     min="1"
                     placeholder="2"
+                    value={newBooking.guests}
+                    onChange={(event) => setNewBooking((current) => ({ ...current, guests: Number(event.target.value) }))}
                     className="mt-2 min-h-[46px] w-full rounded-[16px] border border-[#ead6ce] bg-white px-4 py-3 text-left text-[14px] font-bold outline-none transition focus:border-[#ffdb57]"
                   />
                 </label>
@@ -1694,6 +1913,8 @@ export default function ReservationPage() {
                   <input
                     type="text"
                     placeholder="Indoor 12"
+                    value={newBooking.table}
+                    onChange={(event) => setNewBooking((current) => ({ ...current, table: event.target.value }))}
                     className="mt-2 min-h-[46px] w-full rounded-[16px] border border-[#ead6ce] bg-white px-4 py-3 text-left text-[14px] font-bold outline-none transition focus:border-[#ffdb57]"
                   />
                 </label>
@@ -1731,12 +1952,20 @@ export default function ReservationPage() {
                 ) : null}
 
                 <label className="block sm:col-span-2">
+                  <span className="text-[11px] font-black uppercase tracking-[0.12em] text-[#8f3f38]">Reservation Type</span>
+                  <select value={selectedEvent ? "Event" : newBooking.reservationType} disabled={Boolean(selectedEvent)} onChange={(event) => setNewBooking((current) => ({ ...current, reservationType: event.target.value as ReservationType }))} className="mt-2 min-h-[46px] w-full rounded-[16px] border border-[#ead6ce] bg-white px-4 py-3 text-[14px] font-bold outline-none focus:border-[#ffdb57]" aria-label="Reservation Type">
+                    {selectedEvent ? <option value="Event">Event: {selectedEvent.title}</option> : RESERVATION_TYPES.map((option) => <option key={option} value={option}>{option}</option>)}
+                  </select>
+                </label>
+                <label className="block sm:col-span-2">
                   <span className="text-[11px] font-black uppercase tracking-[0.12em] text-[#8f3f38]">
                     Notes
                   </span>
                   <textarea
                     rows={3}
                     placeholder="Special requests or notes"
+                    value={newBooking.notes}
+                    onChange={(event) => setNewBooking((current) => ({ ...current, notes: event.target.value }))}
                     className="mt-2 w-full resize-none rounded-[16px] border border-[#ead6ce] bg-white px-4 py-3 text-[14px] font-bold outline-none transition focus:border-[#ffdb57]"
                   />
                 </label>
@@ -1746,10 +1975,10 @@ export default function ReservationPage() {
                     History
                   </span>
                   <span className="rounded-full bg-[#fff7f1] px-3 py-1.5">
-                    15 bookings
+                    {bookingRows.filter((row) => row.phone === newBooking.phone && row.phone).length} bookings
                   </span>
                   <span className="rounded-full bg-[#ffe3df] px-3 py-1.5 text-[#9b4439]">
-                    3 No Show
+                    {bookingRows.filter((row) => row.phone === newBooking.phone && row.status === "No Show").length} No Show
                   </span>
                 </div>
               </div>
@@ -1764,7 +1993,7 @@ export default function ReservationPage() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setReservationModalOpen(false)}
+                  onClick={saveNewReservation}
                   className="rounded-[16px] bg-[#ffdb57] px-5 py-3 text-[12px] font-black uppercase tracking-[0.12em] text-[#2b211f] shadow-lg shadow-[#d6a83f]/20 transition hover:scale-[1.02]"
                 >
                   Save reservation
@@ -1793,7 +2022,7 @@ export default function ReservationPage() {
                 </button>
               </div>
               <div className="grid gap-3 px-5 py-5">
-                {(["Pending", "Arrived", "No Show", "Cancelled", "Late"] as Reservation["status"][]).map((status) => (
+                {(["Pending", "Confirmed", "Arrived", "Late", "No Show", "Cancelled"] as Reservation["status"][]).map((status) => (
                   <button
                     key={status}
                     type="button"
@@ -1818,7 +2047,7 @@ export default function ReservationPage() {
             onClick={() => setSelectedBooking(null)}
           >
             <div
-              className="w-full max-w-[620px] overflow-hidden rounded-[28px] border border-[#ead6ce] bg-[#fff9f4] text-[#2b211f] shadow-2xl shadow-[#5f2b26]/25"
+              className="max-h-[90vh] w-full max-w-[620px] overflow-y-auto rounded-[28px] border border-[#ead6ce] bg-[#fff9f4] text-[#2b211f] shadow-2xl shadow-[#5f2b26]/25"
               onClick={(event) => event.stopPropagation()}
             >
               <div className="flex items-start justify-between gap-4 border-b border-[#eadbd6] px-6 py-5">
@@ -1829,39 +2058,51 @@ export default function ReservationPage() {
                   <X size={18} />
                 </button>
               </div>
-              <div className="grid gap-4 px-6 py-5 sm:grid-cols-2">
-                <label className="block sm:col-span-2">
+              <div className="grid grid-cols-2 gap-x-3 gap-y-4 px-4 py-5 sm:gap-4 sm:px-6">
+                <label className="col-span-2 block">
                   <span className="text-[11px] font-black uppercase tracking-[0.12em] text-[#8f3f38]">Client name</span>
-                  <input value={selectedBooking.fullName} onChange={(event) => { updateBookingRow(selectedBooking.id, { fullName: event.target.value }); setSelectedBooking({ ...selectedBooking, fullName: event.target.value }); }} className="mt-2 min-h-[46px] w-full rounded-[16px] border border-[#ead6ce] bg-white px-4 py-3 text-left text-[14px] font-bold outline-none transition focus:border-[#ffdb57]" />
+                  <input value={selectedBooking.fullName} onChange={(event) => setSelectedBooking({ ...selectedBooking, fullName: event.target.value })} className="mt-2 min-h-[46px] w-full rounded-[16px] border border-[#ead6ce] bg-white px-4 py-3 text-left text-[14px] font-bold outline-none transition focus:border-[#ffdb57]" />
                 </label>
-                <label className="block rounded-[18px] border border-[#ead6ce] bg-white/60 p-4">
+                <label className="block min-w-0 sm:rounded-[18px] sm:border sm:border-[#ead6ce] sm:bg-white/60 sm:p-4">
                   <span className="text-[10px] font-black uppercase tracking-[0.12em] text-[#8f3f38]">Phone</span>
-                  <input value={selectedBooking.phone} onChange={(event) => { updateBookingRow(selectedBooking.id, { phone: event.target.value }); setSelectedBooking({ ...selectedBooking, phone: event.target.value }); }} className="mt-2 w-full rounded-[12px] border border-[#ead6ce] bg-white px-3 py-2 text-[13px] font-black outline-none focus:border-[#ffdb57]" />
+                  <input value={selectedBooking.phone} onChange={(event) => setSelectedBooking({ ...selectedBooking, phone: event.target.value })} className="mt-2 min-h-[43px] w-full rounded-[12px] border border-[#ead6ce] bg-white px-3 py-2 text-[13px] font-black outline-none focus:border-[#ffdb57]" />
                 </label>
-                <label className="block rounded-[18px] border border-[#ead6ce] bg-white/60 p-4">
+                <label className="block min-w-0 sm:rounded-[18px] sm:border sm:border-[#ead6ce] sm:bg-white/60 sm:p-4">
                   <span className="text-[10px] font-black uppercase tracking-[0.12em] text-[#8f3f38]">Guests</span>
-                  <input type="number" min="1" value={selectedBooking.guests} onChange={(event) => { const guests = Number(event.target.value) || 1; updateBookingRow(selectedBooking.id, { guests }); setSelectedBooking({ ...selectedBooking, guests }); }} className="mt-2 w-full rounded-[12px] border border-[#ead6ce] bg-white px-3 py-2 text-[13px] font-black outline-none focus:border-[#ffdb57]" />
+                  <input type="number" min="1" value={selectedBooking.guests} onChange={(event) => { const guests = Number(event.target.value) || 1; setSelectedBooking({ ...selectedBooking, guests }); }} className="mt-2 min-h-[43px] w-full rounded-[12px] border border-[#ead6ce] bg-white px-3 py-2 text-[13px] font-black outline-none focus:border-[#ffdb57]" />
                 </label>
-                <label className="block rounded-[18px] border border-[#ead6ce] bg-white/60 p-4">
+                <label className="block min-w-0 sm:rounded-[18px] sm:border sm:border-[#ead6ce] sm:bg-white/60 sm:p-4">
                   <span className="text-[10px] font-black uppercase tracking-[0.12em] text-[#8f3f38]">Table</span>
-                  <input value={selectedBooking.table} onChange={(event) => { updateBookingRow(selectedBooking.id, { table: event.target.value }); setSelectedBooking({ ...selectedBooking, table: event.target.value }); }} className="mt-2 w-full rounded-[12px] border border-[#ead6ce] bg-white px-3 py-2 text-[13px] font-black outline-none focus:border-[#ffdb57]" />
+                  <input value={selectedBooking.table} onChange={(event) => setSelectedBooking({ ...selectedBooking, table: event.target.value })} className="mt-2 min-h-[43px] w-full rounded-[12px] border border-[#ead6ce] bg-white px-3 py-2 text-[13px] font-black outline-none focus:border-[#ffdb57]" />
                 </label>
-                <div className="rounded-[18px] border border-[#ead6ce] bg-white/60 p-4">
+                <div className="min-w-0 sm:rounded-[18px] sm:border sm:border-[#ead6ce] sm:bg-white/60 sm:p-4">
                   <p className="text-[10px] font-black uppercase tracking-[0.12em] text-[#8f3f38]">Status</p>
                   <p className="mt-3 text-[14px] font-black">{getStatusLabel(selectedBooking)}</p>
                 </div>
-                <button type="button" onClick={() => { const stamp = getConfirmStamp(); updateBookingRow(selectedBooking.id, { confirmedAt: stamp }); setSelectedBooking({ ...selectedBooking, confirmedAt: stamp }); }} className="rounded-[18px] border border-[#ead6ce] bg-white/60 p-4 text-left transition hover:bg-[#fff8dd]">
+                <button type="button" onClick={() => { const stamp = getConfirmStamp(); setSelectedBooking({ ...selectedBooking, confirmedAt: stamp, confirmedBy: confirmationUserName }); }} className="min-w-0 text-left transition hover:bg-[#fff8dd] sm:rounded-[18px] sm:border sm:border-[#ead6ce] sm:bg-white/60 sm:p-4">
                   <span className="text-[10px] font-black uppercase tracking-[0.12em] text-[#8f3f38]">Confirmed</span>
-                  <span className="mt-2 block text-[13px] font-black">{selectedBooking.confirmedAt || "Press to add contact time"}</span>
+                  <span className="mt-2 block text-[12px] font-black sm:text-[13px]">{selectedBooking.confirmedAt || "Press to add contact time"}</span>
+                  {selectedBooking.confirmedBy ? <span className="mt-1 block text-[11px] font-bold text-[#8f3f38]">Confirmed by: {selectedBooking.confirmedBy}</span> : null}
                 </button>
-                <div className="rounded-[18px] border border-[#ead6ce] bg-white/60 p-4">
+                <div className="min-w-0 sm:rounded-[18px] sm:border sm:border-[#ead6ce] sm:bg-white/60 sm:p-4">
                   <p className="text-[10px] font-black uppercase tracking-[0.12em] text-[#8f3f38]">Booking time</p>
-                  <p className="mt-3 text-[14px] font-black">{selectedBooking.time}</p>
+                  <input type="time" value={selectedBooking.time} onChange={(event) => setSelectedBooking({ ...selectedBooking, time: event.target.value })} className="mt-2 min-h-[43px] w-full rounded-[12px] border border-[#ead6ce] bg-white px-3 py-2 text-[13px] font-black outline-none focus:border-[#ffdb57]" />
                 </div>
-                <label className="block sm:col-span-2 rounded-[18px] border border-[#ead6ce] bg-white/60 p-4">
-                  <span className="text-[10px] font-black uppercase tracking-[0.12em] text-[#8f3f38]">Notes</span>
-                  <textarea rows={2} defaultValue="Prefers a table close to the screen." className="mt-2 w-full resize-none rounded-[12px] border border-[#ead6ce] bg-white px-3 py-2 text-[13px] font-bold outline-none focus:border-[#ffdb57]" />
+                <label className="col-span-2 block sm:rounded-[18px] sm:border sm:border-[#ead6ce] sm:bg-white/60 sm:p-4">
+                  <span className="text-[10px] font-black uppercase tracking-[0.12em] text-[#8f3f38]">Reservation Type</span>
+                  <select value={selectedBooking.eventId ? "Event" : selectedBooking.reservationType || "Regular Booking"} disabled={Boolean(selectedBooking.eventId)} onChange={(event) => setSelectedBooking({ ...selectedBooking, reservationType: event.target.value as ReservationType })} className="mt-2 min-h-[43px] w-full rounded-[12px] border border-[#ead6ce] bg-white px-3 py-2 text-[13px] font-black outline-none focus:border-[#ffdb57]">
+                    {selectedBooking.eventId ? <option value="Event">Event: {selectedBooking.eventTitle || "Event"}</option> : RESERVATION_TYPES.map((option) => <option key={option} value={option}>{option}</option>)}
+                  </select>
                 </label>
+                <label className="col-span-2 block sm:rounded-[18px] sm:border sm:border-[#ead6ce] sm:bg-white/60 sm:p-4">
+                  <span className="text-[10px] font-black uppercase tracking-[0.12em] text-[#8f3f38]">Notes</span>
+                  <textarea rows={2} value={selectedBooking.notes ?? ""} onChange={(event) => setSelectedBooking({ ...selectedBooking, notes: event.target.value })} className="mt-2 w-full resize-none rounded-[12px] border border-[#ead6ce] bg-white px-3 py-2 text-[13px] font-bold outline-none focus:border-[#ffdb57]" />
+                </label>
+              </div>
+              {bookingSaveError ? <p role="alert" className="px-6 pb-2 text-[12px] font-bold text-[#a33b30]">{bookingSaveError}</p> : null}
+              <div className="flex flex-wrap justify-end gap-3 border-t border-[#eadbd6] px-6 py-4">
+                <button type="button" onClick={() => { setSelectedBooking(null); setBookingSaveError(null); }} className="rounded-[14px] border border-[#ead6ce] bg-white px-5 py-3 text-[12px] font-black uppercase text-[#5a302b]">Cancel</button>
+                <button type="button" onClick={saveBookingChanges} className="rounded-[14px] bg-[#ffdb57] px-5 py-3 text-[12px] font-black uppercase text-[#2b211f] shadow-md">Save Changes</button>
               </div>
             </div>
           </div>
