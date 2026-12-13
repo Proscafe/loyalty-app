@@ -801,6 +801,34 @@ export default function EventReservationDetailsPage() {
       <div className="pointer-events-none fixed inset-0 bg-[radial-gradient(circle_at_15%_10%,rgba(255,217,82,0.18),transparent_28%),radial-gradient(circle_at_85%_18%,rgba(166,93,82,0.15),transparent_26%),linear-gradient(135deg,#fff8f1_0%,#fbf2eb_46%,#f5e4dc_100%)]" />
 
       <div className="relative z-10 mx-auto flex min-h-screen w-full max-w-[1480px] flex-col px-4 py-3 sm:px-8 lg:px-14 lg:py-5">
+        {/* Mobile-only event header; desktop and tablet header remains below. */}
+        <section className="mb-4 flex items-center gap-3 sm:hidden">
+          <button
+            type="button"
+            onClick={() => router.push("/reservation")}
+            aria-label="Back to events"
+            className="grid h-11 w-11 shrink-0 place-items-center rounded-full border border-[#ead6ce] bg-white/90 text-[#5a302b] shadow-sm"
+          >
+            <ArrowLeft size={19} />
+          </button>
+          <div className="min-w-0 flex-1">
+            <p className="text-[10px] font-black uppercase tracking-[0.08em] text-[#8f3f38]">
+              {displayEvent.dateLabel} · {displayEvent.timeLabel}
+            </p>
+            <h1 className="truncate text-[20px] font-black tracking-[-0.04em] text-[#351614]">
+              {displayEvent.title}
+            </h1>
+          </div>
+          <button
+            type="button"
+            onClick={() => setQuickReservationOpen(true)}
+            aria-label="Add event reservation"
+            className="shrink-0 rounded-[12px] bg-[#ffdb57] px-3 py-3 text-[11px] font-black uppercase text-[#2b211f]"
+          >
+            + Add
+          </button>
+        </section>
+
         <section className="mb-5 hidden flex-col gap-2 sm:flex lg:gap-4">
           <div className="flex items-center justify-between gap-3">
             <button
@@ -894,8 +922,8 @@ export default function EventReservationDetailsPage() {
           </div>
         </section>
 
-        <section className="mb-5 grid grid-cols-7 gap-1.5 overflow-x-auto pb-1 sm:gap-2 sm:overflow-visible">
-          <article className="min-w-[92px] rounded-[14px] border border-[#ead6ce] bg-white/88 p-2.5 shadow-md shadow-[#9a5048]/10 sm:min-w-0 sm:p-3">
+        <section className="mb-5 grid grid-cols-2 gap-2 sm:grid-cols-7 sm:gap-2">
+          <article className="min-w-0 rounded-[14px] border border-[#ead6ce] bg-white/88 p-2.5 shadow-md shadow-[#9a5048]/10 sm:min-w-0 sm:p-3">
             <div className="flex items-center justify-between gap-3">
               <p className="text-[8px] font-black uppercase tracking-[0.08em] text-[#8f3f38] sm:text-[9px]">Tables</p>
               <Table2 size={14} className="text-[#8f3f38]" />
@@ -903,7 +931,7 @@ export default function EventReservationDetailsPage() {
             <p className="mt-1.5 text-[22px] font-black tracking-[-0.06em] text-[#2b211f] sm:text-[24px]">{totals.tableCount}</p>
           </article>
 
-          <article className="min-w-[92px] rounded-[14px] border border-[#ead6ce] bg-white/88 p-2.5 shadow-md shadow-[#9a5048]/10 sm:min-w-0 sm:p-3">
+          <article className="min-w-0 rounded-[14px] border border-[#ead6ce] bg-white/88 p-2.5 shadow-md shadow-[#9a5048]/10 sm:min-w-0 sm:p-3">
             <div className="flex items-center justify-between gap-3">
               <p className="text-[8px] font-black uppercase tracking-[0.08em] text-[#8f3f38] sm:text-[9px]">Guests</p>
               <Users size={14} className="text-[#8f3f38]" fill="currentColor" />
@@ -918,7 +946,7 @@ export default function EventReservationDetailsPage() {
               setActiveStatusFilter(null);
               setActiveConfirmedFilter((current) => !current);
             }}
-            className={`min-w-[92px] rounded-[14px] border p-2.5 text-left shadow-md shadow-[#9a5048]/10 transition hover:-translate-y-0.5 sm:min-w-0 sm:p-3 ${activeConfirmedFilter ? "border-[#ffdb57] bg-[#ffdb57]" : "border-[#ead6ce] bg-white/88"}`}
+            className={`hidden min-w-[92px] rounded-[14px] border p-2.5 text-left sm:block shadow-md shadow-[#9a5048]/10 transition hover:-translate-y-0.5 sm:min-w-0 sm:p-3 ${activeConfirmedFilter ? "border-[#ffdb57] bg-[#ffdb57]" : "border-[#ead6ce] bg-white/88"}`}
           >
             <div className="flex items-center justify-between gap-3">
               <p className="text-[8px] font-black uppercase tracking-[0.08em] text-[#8f3f38] sm:text-[9px]">Confirmed</p>
@@ -934,7 +962,7 @@ export default function EventReservationDetailsPage() {
               setActiveConfirmedFilter(false);
               setActiveStatusFilter((current) => (current === "Arrived" ? null : "Arrived"));
             }}
-            className={`min-w-[92px] rounded-[14px] border p-2.5 text-left shadow-md shadow-[#9a5048]/10 transition hover:-translate-y-0.5 sm:min-w-0 sm:p-3 ${activeStatusFilter === "Arrived" ? "border-[#ffdb57] bg-[#ffdb57]" : "border-[#ead6ce] bg-white/88"}`}
+            className={`hidden min-w-[92px] rounded-[14px] border p-2.5 text-left sm:block shadow-md shadow-[#9a5048]/10 transition hover:-translate-y-0.5 sm:min-w-0 sm:p-3 ${activeStatusFilter === "Arrived" ? "border-[#ffdb57] bg-[#ffdb57]" : "border-[#ead6ce] bg-white/88"}`}
           >
             <div className="flex items-center justify-between gap-3">
               <p className="text-[8px] font-black uppercase tracking-[0.08em] text-[#8f3f38] sm:text-[9px]">Arrived</p>
@@ -950,7 +978,7 @@ export default function EventReservationDetailsPage() {
               setActiveConfirmedFilter(false);
               setActiveStatusFilter((current) => (current === "Pending" ? null : "Pending"));
             }}
-            className={`min-w-[92px] rounded-[14px] border p-2.5 text-left shadow-md shadow-[#9a5048]/10 transition hover:-translate-y-0.5 sm:min-w-0 sm:p-3 ${activeStatusFilter === "Pending" ? "border-[#ffdb57] bg-[#ffdb57]" : "border-[#ead6ce] bg-white/88"}`}
+            className={`hidden min-w-[92px] rounded-[14px] border p-2.5 text-left sm:block shadow-md shadow-[#9a5048]/10 transition hover:-translate-y-0.5 sm:min-w-0 sm:p-3 ${activeStatusFilter === "Pending" ? "border-[#ffdb57] bg-[#ffdb57]" : "border-[#ead6ce] bg-white/88"}`}
           >
             <div className="flex items-center justify-between gap-3">
               <p className="text-[8px] font-black uppercase tracking-[0.08em] text-[#8f3f38] sm:text-[9px]">Pending</p>
@@ -966,7 +994,7 @@ export default function EventReservationDetailsPage() {
               setActiveConfirmedFilter(false);
               setActiveStatusFilter((current) => (current === "No Show" ? null : "No Show"));
             }}
-            className={`min-w-[92px] rounded-[14px] border p-2.5 text-left shadow-md shadow-[#9a5048]/10 transition hover:-translate-y-0.5 sm:min-w-0 sm:p-3 ${activeStatusFilter === "No Show" ? "border-[#ffdb57] bg-[#ffdb57]" : "border-[#ead6ce] bg-white/88"}`}
+            className={`hidden min-w-[92px] rounded-[14px] border p-2.5 text-left sm:block shadow-md shadow-[#9a5048]/10 transition hover:-translate-y-0.5 sm:min-w-0 sm:p-3 ${activeStatusFilter === "No Show" ? "border-[#ffdb57] bg-[#ffdb57]" : "border-[#ead6ce] bg-white/88"}`}
           >
             <div className="flex items-center justify-between gap-3">
               <p className="text-[8px] font-black uppercase tracking-[0.08em] text-[#8f3f38] sm:text-[9px]">No Show</p>
@@ -982,7 +1010,7 @@ export default function EventReservationDetailsPage() {
               setActiveConfirmedFilter(false);
               setActiveStatusFilter((current) => (current === "Cancelled" ? null : "Cancelled"));
             }}
-            className={`min-w-[92px] rounded-[14px] border p-2.5 text-left shadow-md shadow-[#9a5048]/10 transition hover:-translate-y-0.5 sm:min-w-0 sm:p-3 ${activeStatusFilter === "Cancelled" ? "border-[#ffdb57] bg-[#ffdb57]" : "border-[#ead6ce] bg-white/88"}`}
+            className={`hidden min-w-[92px] rounded-[14px] border p-2.5 text-left sm:block shadow-md shadow-[#9a5048]/10 transition hover:-translate-y-0.5 sm:min-w-0 sm:p-3 ${activeStatusFilter === "Cancelled" ? "border-[#ffdb57] bg-[#ffdb57]" : "border-[#ead6ce] bg-white/88"}`}
           >
             <div className="flex items-center justify-between gap-3">
               <p className="text-[8px] font-black uppercase tracking-[0.08em] text-[#8f3f38] sm:text-[9px]">Cancelled</p>
@@ -993,7 +1021,7 @@ export default function EventReservationDetailsPage() {
         </section>
 
         <section className="mb-10 overflow-hidden rounded-[26px] border border-[#ead6ce] bg-white/88 text-[#2b211f] shadow-xl shadow-[#9a5048]/10 backdrop-blur-md">
-          <div className="border-b border-[#eadbd6] px-4 py-3 lg:px-6">
+          <div className="hidden border-b border-[#eadbd6] px-4 py-3 sm:block lg:px-6">
             <div className="flex gap-2 overflow-x-auto pb-1">
               {guestSizeBreakdown.map((item) => {
                 const active = activeGuestFilter === item.guestCount;
@@ -1026,7 +1054,7 @@ export default function EventReservationDetailsPage() {
             <h2 className="text-[20px] font-black tracking-[-0.04em] text-[#2b211f]">
               Reservation table
             </h2>
-            <div className="flex flex-wrap items-center gap-1.5">
+            <div className="grid w-full grid-flow-col grid-rows-2 auto-cols-max gap-1.5 overflow-x-auto overscroll-x-contain pb-2 sm:flex sm:w-auto sm:flex-wrap sm:overflow-visible sm:pb-0">
               {alphabetLetters.map((letter) => (
                 <button
                   key={letter}
@@ -1044,15 +1072,15 @@ export default function EventReservationDetailsPage() {
             ref={reservationTableRef}
             className="max-h-[560px] overflow-auto scroll-smooth"
           >
-            <table className="min-w-[680px] w-full border-collapse text-left">
+            <table className="w-full table-fixed border-collapse text-left sm:min-w-[680px] sm:table-auto">
               <thead className="sticky top-0 z-10">
                 <tr className="bg-[#f5ebe5] text-[8px] font-black uppercase tracking-[0.08em] text-[#8f3f38] sm:text-[9px]">
                   <th className="px-3 py-2 lg:px-5">Full name</th>
                   <th className="px-3 py-2">Phone</th>
                   <th className="px-3 py-2 text-center">Guests</th>
-                  <th className="px-3 py-2">Table</th>
-                  <th className="px-3 py-2 text-center">Confirm</th>
-                  <th className="px-3 py-2 text-center">Status</th>
+                  <th className="hidden px-3 py-2 sm:table-cell">Table</th>
+                  <th className="hidden px-3 py-2 text-center sm:table-cell">Confirm</th>
+                  <th className="hidden px-3 py-2 text-center sm:table-cell">Status</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#eadbd6]">
@@ -1067,23 +1095,23 @@ export default function EventReservationDetailsPage() {
                       id={isFirstForLetter ? `reservation-letter-${firstLetter}` : undefined}
                       className="bg-white/50 transition hover:bg-[#fff8ec]"
                     >
-                      <td className="px-3 py-2 lg:px-5">
+                      <td className="w-[42%] px-2 py-3 sm:w-auto sm:px-3 sm:py-2 lg:px-5">
                         <div className="flex items-center gap-2">
                           <button
                             type="button"
                             onClick={() => setSelectedReservation(reservation)}
-                            className="shrink-0 text-left text-[12px] font-black text-[#2b211f] underline-offset-4 transition hover:text-[#8f3f38] hover:underline"
+                            className="max-w-full break-words text-left text-[12px] font-black text-[#2b211f] underline-offset-4 transition hover:text-[#8f3f38] hover:underline"
                           >
                             {reservation.fullName}
                           </button>
                         </div>
                       </td>
-                      <td className="px-3 py-2">
-                        <span className="block whitespace-nowrap text-[12px] font-black text-[#2b211f]">
+                      <td className="w-[35%] px-2 py-3 sm:w-auto sm:px-3 sm:py-2">
+                        <span className="block break-all sm:whitespace-nowrap text-[12px] font-black text-[#2b211f]">
                           {reservation.phone}
                         </span>
                       </td>
-                      <td className="px-3 py-2 text-center">
+                      <td className="w-[23%] px-1 py-3 text-center sm:w-auto sm:px-3 sm:py-2">
                         <input
                           type="number"
                           min={1}
@@ -1100,7 +1128,7 @@ export default function EventReservationDetailsPage() {
                           aria-label={`Edit guests for ${reservation.fullName}`}
                         />
                       </td>
-                      <td className="px-3 py-2">
+                      <td className="hidden px-3 py-2 sm:table-cell">
                         <input
                           type="text"
                           value={reservation.table}
@@ -1114,7 +1142,7 @@ export default function EventReservationDetailsPage() {
                           aria-label={`Edit table for ${reservation.fullName}`}
                         />
                       </td>
-                      <td className="px-3 py-2 text-center">
+                      <td className="hidden px-3 py-2 text-center sm:table-cell">
                         <button
                           type="button"
                           onClick={() => confirmClient(reservation.id)}
@@ -1123,7 +1151,7 @@ export default function EventReservationDetailsPage() {
                           {reservation.confirmedAt ?? "Confirm"}
                         </button>
                       </td>
-                      <td className="px-3 py-2 text-center">
+                      <td className="hidden px-3 py-2 text-center sm:table-cell">
                         <div className="inline-flex items-center gap-2">
                           <button
                             type="button"
