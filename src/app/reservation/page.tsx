@@ -61,6 +61,7 @@ type EventItem = {
   guests: string;
   tables: string;
   pinned?: boolean;
+  eventType?: "Football Event" | "Basketball Event" | "Other";
 };
 
 type ReservationType = "Birthday" | "Kids' Birthday" | "Regular Booking" | "Sports Game" | "Special Occasion" | "Event";
@@ -86,6 +87,22 @@ type Reservation = {
 
 function formatDateValueLocal(date: Date) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+}
+
+function confirmationDetails(value?: string | null) {
+  if (!value) return null;
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) {
+    // Preserve old browser-only confirmation labels if any still exist.
+    return { date: value, time: "", stamp: value };
+  }
+  const date = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Beirut", day: "2-digit", month: "2-digit", year: "numeric",
+  }).format(parsed);
+  const time = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Beirut", hour: "2-digit", minute: "2-digit", hour12: false,
+  }).format(parsed);
+  return { date, time, stamp: `${date} · ${time}` };
 }
 
 function shiftReservationDate(value: string, offsetDays: number) {
@@ -393,8 +410,10 @@ export default function ReservationPage() {
   const [upcomingEvents, setUpcomingEvents] = useState<EventItem[]>([]);
   const [databaseError, setDatabaseError] = useState<string | null>(null);
   const [dbLoading, setDbLoading] = useState(true);
-  const [newEvent, setNewEvent] = useState({ title: "", description: "", date: selectedDate, time: selectedTime, guests: "", tables: "" });
+  const [newEvent, setNewEvent] = useState({ title: "", eventType: "Other", description: "", date: selectedDate, time: selectedTime, guests: "", tables: "" });
   const [selectedBooking, setSelectedBooking] = useState<Reservation | null>(null);
+  const [deleteBookingOpen, setDeleteBookingOpen] = useState(false);
+  const [deletingBooking, setDeletingBooking] = useState(false);
   const [bookingSaveError, setBookingSaveError] = useState<string | null>(null);
   const [confirmationUserName, setConfirmationUserName] = useState("Staff");
   const [newBooking, setNewBooking] = useState({ fullName: "", phone: "", guests: 2, table: "", notes: "", reservationType: "Regular Booking" as ReservationType });
@@ -499,7 +518,7 @@ export default function ReservationPage() {
       timeLabel: String(row.event_time).slice(0, 5),
       seats: `${row.capacity_guests ?? 0} guests`, price: row.price_label || "Reservation only",
       image: row.image_url || "", guests: `${row.capacity_guests ?? 0} guests`,
-      tables: `${row.capacity_tables ?? 0} tables`, pinned: !!row.pinned,
+      tables: `${row.capacity_tables ?? 0} tables`, pinned: !!row.pinned, eventType: row.event_type || "Other",
     }));
     const eventById = new Map(mappedEvents.map((event) => [event.id, event]));
     const confirmerIds = [...new Set((bookingData || []).map((row) => row.confirmed_by).filter(Boolean))];
@@ -537,11 +556,19 @@ export default function ReservationPage() {
     if (!draft.fullName || !draft.phone || !draft.time || !Number.isInteger(draft.guests) || draft.guests < 1) {
       setBookingSaveError("Enter a name, phone, valid time, and at least one guest."); return;
     }
-    const { error } = await supabase.from("pros_reservations").update({
+    const changes: Record<string, unknown> = {
       full_name: draft.fullName, phone: draft.phone, guest_count: draft.guests,
       table_label: draft.table, notes: draft.notes, reservation_date: draft.dateValue || selectedDate,
       reservation_time: draft.time, reservation_type: draft.eventId ? "Event" : draft.reservationType || "Regular Booking",
-    }).eq("id", draft.id);
+    };
+    const storedBooking = bookingRows.find((row) => row.id === draft.id);
+    if (draft.confirmedAt && draft.confirmedAt !== storedBooking?.confirmedAt) {
+      const { data: { user } } = await supabase.auth.getUser();
+      if (!user) { setBookingSaveError("Please sign in before confirming a reservation."); return; }
+      changes.confirmed_at = draft.confirmedAt;
+      changes.confirmed_by = user.id;
+    }
+    const { error } = await supabase.from("pros_reservations").update(changes).eq("id", draft.id);
     if (error) { setBookingSaveError(error.message); return; }
     setBookingSaveError(null); setSelectedBooking(null); await loadLiveData();
   }
@@ -588,16 +615,36 @@ export default function ReservationPage() {
       slug, title: newEvent.title.trim(), description: newEvent.description.trim(), event_date: newEvent.date,
       event_time: newEvent.time, capacity_guests: Math.max(0, Number(newEvent.guests) || 0),
       capacity_tables: Math.max(0, Number((newEvent.tables || "").split("/").pop()) || 0),
-      pinned: createEventFavorite, created_by: user?.id || null,
+      pinned: createEventFavorite, event_type: newEvent.eventType, created_by: user?.id || null,
     });
     if (error) { setDatabaseError(error.message); return; }
-    setEventCreationModalOpen(false); setNewEvent({ title: "", description: "", date: selectedDate, time: selectedTime, guests: "", tables: "" });
+    setEventCreationModalOpen(false); setNewEvent({ title: "", eventType: "Other", description: "", date: selectedDate, time: selectedTime, guests: "", tables: "" });
     setDatabaseError(null); await loadLiveData();
   }
 
+  async function toggleEventFavorite(event: EventItem) {
+    const pinned = !event.pinned;
+    const { error } = await supabase.from("pros_reservation_events").update({ pinned }).eq("id", event.id);
+    if (error) { setDatabaseError(`Unable to update favorite: ${error.message}`); return; }
+    setUpcomingEvents((items) => items.map((item) => item.id === event.id ? { ...item, pinned } : item));
+    setMobileEventDetails((item) => item?.id === event.id ? { ...item, pinned } : item);
+    setDatabaseError(null);
+  }
+
+  async function deleteSelectedReservation() {
+    if (!selectedBooking || selectedBooking.id.startsWith("event-summary-")) return;
+    setDeletingBooking(true);
+    const { error } = await supabase.from("pros_reservations").delete().eq("id", selectedBooking.id);
+    setDeletingBooking(false);
+    if (error) { setBookingSaveError(`Unable to delete reservation: ${error.message}`); setDeleteBookingOpen(false); return; }
+    setSelectedBooking(null);
+    setDeleteBookingOpen(false);
+    setBookingSaveError(null);
+    await loadLiveData();
+  }
+
   function getConfirmStamp() {
-    const now = new Date();
-    return `${now.getDate()}/${now.getMonth() + 1} - ${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+    return new Date().toISOString();
   }
 
   function getNowTimeLabel() {
@@ -662,7 +709,7 @@ export default function ReservationPage() {
       sortedEvents
         .filter((event) => {
           const eventDateValue = getEventDateValue(event, selectedDate);
-          return !isPastDateTime(eventDateValue, event.timeLabel, todayValue);
+          return event.pinned && !isPastDateTime(eventDateValue, event.timeLabel, todayValue);
         })
         .sort((firstEvent, secondEvent) => {
           if (firstEvent.pinned && !secondEvent.pinned) return -1;
@@ -686,10 +733,10 @@ export default function ReservationPage() {
         id: `event-summary-${event.id}`,
         dateValue: selectedDate,
         time: event.timeLabel,
-        fullName: `Event: ${event.title}`,
+        fullName: event.title,
         phone: "—",
         guests: Number(event.guests.replace(/\D/g, "")) || 0,
-        table: event.tables,
+        table: event.tables.replace(/\s*tables/i, "").trim(),
         status: "Confirmed" as const,
         reservationType: "Event" as const,
         eventId: event.id,
@@ -831,15 +878,13 @@ export default function ReservationPage() {
               >
                 Reservations
               </button>
-              {hasEvents ? (
-                <button
-                  type="button"
-                  onClick={() => setActiveSection("events")}
-                  className={`rounded-[14px] px-5 py-3 text-[12px] font-black uppercase tracking-[0.1em] transition ${activeSection === "events" ? "bg-[#ffdb57] text-[#2b211f] shadow-md shadow-[#d6a83f]/20" : "text-[#6b5651] hover:bg-white"}`}
-                >
-                  Events
-                </button>
-              ) : null}
+              <button
+                type="button"
+                onClick={() => setActiveSection("events")}
+                className={`rounded-[14px] px-5 py-3 text-[12px] font-black uppercase tracking-[0.1em] transition ${activeSection === "events" ? "bg-[#ffdb57] text-[#2b211f] shadow-md shadow-[#d6a83f]/20" : "text-[#6b5651] hover:bg-white"}`}
+              >
+                Events
+              </button>
             </div>
           </div>
 
@@ -966,6 +1011,7 @@ export default function ReservationPage() {
                           <div className="truncate text-[14px] font-black text-[#2b211f]">{event.title}</div>
                           <div className="mt-1 text-[12px] font-semibold text-[#8a746f]">{event.dateLabel} {getEventMonthLabel(event, selectedDate)} · {event.timeLabel}</div>
                         </button>
+                        <button type="button" onClick={() => void toggleEventFavorite(event)} aria-label={event.pinned ? `Remove ${event.title} from favorites` : `Favorite ${event.title}`} className={`grid h-9 w-9 shrink-0 place-items-center rounded-full ${event.pinned ? "bg-[#ffefad] text-[#a67800]" : "border border-[#ead6ce] bg-white text-[#8f3f38]"}`}><Star size={17} fill={event.pinned ? "currentColor" : "none"}/></button>
                         <button type="button" onClick={() => { setSelectedEvent(event); setSelectedDate(getEventDateValue(event, selectedDate)); setSelectedTime(event.timeLabel); setReservationModalOpen(true); }} aria-label={`Add reservation to ${event.title}`} className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[#ffdb57] text-[#2b211f]"><Plus size={18}/></button>
                       </div>
                     ))}
@@ -1339,13 +1385,16 @@ export default function ReservationPage() {
                           </td>
                           <td className="px-5 py-4 text-center">
                             <div className="inline-flex items-center justify-center gap-2">
-                              <span
+                              <button
+                                type="button"
+                                onClick={(clickEvent) => { clickEvent.stopPropagation(); void toggleEventFavorite(event); }}
+                                onKeyDown={(keyEvent) => keyEvent.stopPropagation()}
                                 className={`inline-flex h-9 w-9 items-center justify-center rounded-full ${event.pinned ? "bg-[#ffefad] text-[#a67800]" : "bg-[#fff7f1] text-[#b79d95]"}`}
-                                title={event.pinned ? "Favorite event" : "Not a favorite"}
-                                aria-label={event.pinned ? "Favorite event" : "Not a favorite"}
+                                title={event.pinned ? "Remove from favorites" : "Add to favorites"}
+                                aria-label={event.pinned ? `Remove ${event.title} from favorites` : `Favorite ${event.title}`}
                               >
                                 <Star size={16} fill={event.pinned ? "currentColor" : "none"} />
-                              </span>
+                              </button>
                               <button
                                 type="button"
                                 onClick={(clickEvent) => {
@@ -1587,7 +1636,7 @@ export default function ReservationPage() {
                             />
                           </td>
                           <td className="px-1 py-1.5 text-[10px] font-black text-[#2b211f] sm:px-2 sm:py-2 sm:text-[11px]">
-                            {reservation.reservationType === "Event" ? `Event: ${reservation.eventTitle || "Event"}` : reservation.reservationType || "Regular Booking"}
+                            {reservation.reservationType === "Event" ? "Event" : reservation.reservationType || "Regular Booking"}
                           </td>
                           <td className="px-1 py-1.5 text-center sm:px-2 sm:py-2">
                             <button
@@ -1599,10 +1648,14 @@ export default function ReservationPage() {
                                   confirmedAt: getConfirmStamp(), confirmedBy: confirmationUserName,
                                 });
                               }}
-                              className="inline-flex h-7 min-w-[70px] items-center justify-center rounded-full border border-[#ead6ce] bg-white px-2 text-[9px] font-black text-[#2b211f] transition hover:bg-[#fff8dd] sm:h-8 sm:min-w-[90px] sm:px-4 sm:text-[11px]"
+                              className="inline-flex min-h-9 min-w-[82px] items-center justify-center rounded-[12px] border border-[#ead6ce] bg-white px-2 py-1 text-[9px] font-black text-[#2b211f] transition hover:bg-[#fff8dd] sm:min-h-[42px] sm:min-w-[104px] sm:px-2 sm:text-[11px]"
                             >
-                              {reservation.confirmedAt ?? "Confirm"}
-                              {reservation.confirmedBy ? <span className="ml-1 text-[9px] text-[#8f3f38]">· {reservation.confirmedBy}</span> : null}
+                              {reservation.confirmedAt ? (
+                                <span className="flex flex-col items-center leading-[1.25]">
+                                  <span>Confirmed</span>
+                                  <span className="mt-0.5 text-[9px] font-bold text-[#8f3f38]">{confirmationDetails(reservation.confirmedAt)?.stamp}</span>
+                                </span>
+                              ) : "Confirm"}
                             </button>
                           </td>
                           <td className="px-1 py-1.5 text-center sm:px-2 sm:py-2">
@@ -1732,6 +1785,15 @@ export default function ReservationPage() {
                     </button>
                   </div>
                 </div>
+
+                <label className="block sm:col-span-2">
+                  <span className="text-[11px] font-black uppercase tracking-[0.12em] text-[#8f3f38]">Event Type</span>
+                  <select value={newEvent.eventType} onChange={(event) => setNewEvent((current) => ({ ...current, eventType: event.target.value }))} className="mt-2 min-h-[46px] w-full rounded-[16px] border border-[#ead6ce] bg-white px-4 py-3 text-[14px] font-bold outline-none focus:border-[#ffdb57]">
+                    <option value="Football Event">Football Event</option>
+                    <option value="Basketball Event">Basketball Event</option>
+                    <option value="Other">Other</option>
+                  </select>
+                </label>
 
                 <label className="block sm:col-span-2">
                   <span className="text-[11px] font-black uppercase tracking-[0.12em] text-[#8f3f38]">
@@ -2054,47 +2116,57 @@ export default function ReservationPage() {
                 <div>
                   <h3 className="text-[20px] font-black tracking-[-0.045em]">Reservation details</h3>
                 </div>
+                <div className="flex items-center gap-2">
+                <button type="button" onClick={() => { setBookingSaveError(null); setDeleteBookingOpen(true); }} className="grid h-10 w-10 shrink-0 place-items-center rounded-full border border-[#f2c1b9] bg-white text-[#a33b30] transition hover:bg-[#ffe8e3]" aria-label="Delete reservation" title="Delete reservation"><Trash2 size={18}/></button>
                 <button type="button" onClick={() => setSelectedBooking(null)} className="grid h-10 w-10 shrink-0 place-items-center rounded-full border border-[#ead6ce] bg-white text-[#5a302b] transition hover:bg-[#ffdb57]" aria-label="Close reservation details">
                   <X size={18} />
                 </button>
+                </div>
               </div>
               <div className="grid grid-cols-2 gap-x-3 gap-y-4 px-4 py-5 sm:gap-4 sm:px-6">
                 <label className="col-span-2 block">
                   <span className="text-[11px] font-black uppercase tracking-[0.12em] text-[#8f3f38]">Client name</span>
                   <input value={selectedBooking.fullName} onChange={(event) => setSelectedBooking({ ...selectedBooking, fullName: event.target.value })} className="mt-2 min-h-[46px] w-full rounded-[16px] border border-[#ead6ce] bg-white px-4 py-3 text-left text-[14px] font-bold outline-none transition focus:border-[#ffdb57]" />
                 </label>
-                <label className="block min-w-0 sm:rounded-[18px] sm:border sm:border-[#ead6ce] sm:bg-white/60 sm:p-4">
+                <label className="block min-w-0 ">
                   <span className="text-[10px] font-black uppercase tracking-[0.12em] text-[#8f3f38]">Phone</span>
                   <input value={selectedBooking.phone} onChange={(event) => setSelectedBooking({ ...selectedBooking, phone: event.target.value })} className="mt-2 min-h-[43px] w-full rounded-[12px] border border-[#ead6ce] bg-white px-3 py-2 text-[13px] font-black outline-none focus:border-[#ffdb57]" />
                 </label>
-                <label className="block min-w-0 sm:rounded-[18px] sm:border sm:border-[#ead6ce] sm:bg-white/60 sm:p-4">
+                <label className="block min-w-0 ">
                   <span className="text-[10px] font-black uppercase tracking-[0.12em] text-[#8f3f38]">Guests</span>
                   <input type="number" min="1" value={selectedBooking.guests} onChange={(event) => { const guests = Number(event.target.value) || 1; setSelectedBooking({ ...selectedBooking, guests }); }} className="mt-2 min-h-[43px] w-full rounded-[12px] border border-[#ead6ce] bg-white px-3 py-2 text-[13px] font-black outline-none focus:border-[#ffdb57]" />
                 </label>
-                <label className="block min-w-0 sm:rounded-[18px] sm:border sm:border-[#ead6ce] sm:bg-white/60 sm:p-4">
+                <label className="block min-w-0 ">
                   <span className="text-[10px] font-black uppercase tracking-[0.12em] text-[#8f3f38]">Table</span>
                   <input value={selectedBooking.table} onChange={(event) => setSelectedBooking({ ...selectedBooking, table: event.target.value })} className="mt-2 min-h-[43px] w-full rounded-[12px] border border-[#ead6ce] bg-white px-3 py-2 text-[13px] font-black outline-none focus:border-[#ffdb57]" />
                 </label>
-                <div className="min-w-0 sm:rounded-[18px] sm:border sm:border-[#ead6ce] sm:bg-white/60 sm:p-4">
+                <div className="min-w-0 ">
                   <p className="text-[10px] font-black uppercase tracking-[0.12em] text-[#8f3f38]">Status</p>
                   <p className="mt-3 text-[14px] font-black">{getStatusLabel(selectedBooking)}</p>
                 </div>
-                <button type="button" onClick={() => { const stamp = getConfirmStamp(); setSelectedBooking({ ...selectedBooking, confirmedAt: stamp, confirmedBy: confirmationUserName }); }} className="min-w-0 text-left transition hover:bg-[#fff8dd] sm:rounded-[18px] sm:border sm:border-[#ead6ce] sm:bg-white/60 sm:p-4">
+                <button type="button" onClick={() => { const stamp = getConfirmStamp(); setSelectedBooking({ ...selectedBooking, confirmedAt: stamp, confirmedBy: confirmationUserName }); }} className="min-w-0 text-left transition hover:bg-[#fff8dd] ">
                   <span className="text-[10px] font-black uppercase tracking-[0.12em] text-[#8f3f38]">Confirmed</span>
-                  <span className="mt-2 block text-[12px] font-black sm:text-[13px]">{selectedBooking.confirmedAt || "Press to add contact time"}</span>
-                  {selectedBooking.confirmedBy ? <span className="mt-1 block text-[11px] font-bold text-[#8f3f38]">Confirmed by: {selectedBooking.confirmedBy}</span> : null}
+                  {selectedBooking.confirmedAt ? (
+                    <span className="mt-2 flex flex-col gap-1 text-[12px] font-bold sm:text-[13px]">
+                      <span><strong>Date:</strong> {confirmationDetails(selectedBooking.confirmedAt)?.date}</span>
+                      <span><strong>Time:</strong> {confirmationDetails(selectedBooking.confirmedAt)?.time || "—"}</span>
+                      <span><strong>Confirmed by:</strong> {selectedBooking.confirmedBy || "Staff"}</span>
+                    </span>
+                  ) : (
+                    <span className="mt-2 block text-[12px] font-black sm:text-[13px]">Press to add confirmation</span>
+                  )}
                 </button>
-                <div className="min-w-0 sm:rounded-[18px] sm:border sm:border-[#ead6ce] sm:bg-white/60 sm:p-4">
+                <div className="min-w-0 ">
                   <p className="text-[10px] font-black uppercase tracking-[0.12em] text-[#8f3f38]">Booking time</p>
                   <input type="time" value={selectedBooking.time} onChange={(event) => setSelectedBooking({ ...selectedBooking, time: event.target.value })} className="mt-2 min-h-[43px] w-full rounded-[12px] border border-[#ead6ce] bg-white px-3 py-2 text-[13px] font-black outline-none focus:border-[#ffdb57]" />
                 </div>
-                <label className="col-span-2 block sm:rounded-[18px] sm:border sm:border-[#ead6ce] sm:bg-white/60 sm:p-4">
+                <label className="col-span-2 block ">
                   <span className="text-[10px] font-black uppercase tracking-[0.12em] text-[#8f3f38]">Reservation Type</span>
                   <select value={selectedBooking.eventId ? "Event" : selectedBooking.reservationType || "Regular Booking"} disabled={Boolean(selectedBooking.eventId)} onChange={(event) => setSelectedBooking({ ...selectedBooking, reservationType: event.target.value as ReservationType })} className="mt-2 min-h-[43px] w-full rounded-[12px] border border-[#ead6ce] bg-white px-3 py-2 text-[13px] font-black outline-none focus:border-[#ffdb57]">
-                    {selectedBooking.eventId ? <option value="Event">Event: {selectedBooking.eventTitle || "Event"}</option> : RESERVATION_TYPES.map((option) => <option key={option} value={option}>{option}</option>)}
+                    {selectedBooking.eventId ? <option value="Event">Event</option> : RESERVATION_TYPES.map((option) => <option key={option} value={option}>{option}</option>)}
                   </select>
                 </label>
-                <label className="col-span-2 block sm:rounded-[18px] sm:border sm:border-[#ead6ce] sm:bg-white/60 sm:p-4">
+                <label className="col-span-2 block ">
                   <span className="text-[10px] font-black uppercase tracking-[0.12em] text-[#8f3f38]">Notes</span>
                   <textarea rows={2} value={selectedBooking.notes ?? ""} onChange={(event) => setSelectedBooking({ ...selectedBooking, notes: event.target.value })} className="mt-2 w-full resize-none rounded-[12px] border border-[#ead6ce] bg-white px-3 py-2 text-[13px] font-bold outline-none focus:border-[#ffdb57]" />
                 </label>
@@ -2108,6 +2180,19 @@ export default function ReservationPage() {
           </div>
         ) : null}
 
+
+        {selectedBooking && deleteBookingOpen ? (
+          <div className="fixed inset-0 z-[80] grid place-items-center bg-[#2b1714]/65 px-4 backdrop-blur-sm" onClick={() => !deletingBooking && setDeleteBookingOpen(false)}>
+            <div role="alertdialog" aria-modal="true" aria-labelledby="delete-reservation-title" aria-describedby="delete-reservation-description" onClick={(event) => event.stopPropagation()} className="w-full max-w-[420px] rounded-[24px] border border-[#ead6ce] bg-[#fff9f4] p-6 text-[#2b211f] shadow-2xl">
+              <h3 id="delete-reservation-title" className="text-[20px] font-black">Delete reservation?</h3>
+              <p id="delete-reservation-description" className="mt-3 text-[13px] leading-relaxed text-[#6b5651]">Permanently delete the reservation for <strong>{selectedBooking.fullName}</strong>? This cannot be undone.</p>
+              <div className="mt-6 flex justify-end gap-3">
+                <button type="button" disabled={deletingBooking} onClick={() => setDeleteBookingOpen(false)} className="rounded-[13px] border border-[#ead6ce] bg-white px-4 py-3 text-[12px] font-black">Cancel</button>
+                <button type="button" disabled={deletingBooking} onClick={() => void deleteSelectedReservation()} className="rounded-[13px] bg-[#a33b30] px-4 py-3 text-[12px] font-black text-white disabled:opacity-50">{deletingBooking ? "Deleting..." : "Delete Reservation"}</button>
+              </div>
+            </div>
+          </div>
+        ) : null}
 
         {shareFallbackOpen ? (
           <div
