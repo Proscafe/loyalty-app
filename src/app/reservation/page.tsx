@@ -64,6 +64,30 @@ type EventItem = {
   eventType?: "Football Event" | "Basketball Event" | "Other";
 };
 
+// A phone is stored as text so leading zeros are never lost.
+function phoneDigits(value: string) {
+  return value.replace(/\D/g, "");
+}
+
+function reservationValidationError(fullName: string, phone: string, guests: number) {
+  if (!fullName.trim()) return "Full Name is required.";
+  if (!phoneDigits(phone)) return "Phone number is required.";
+  if (phoneDigits(phone).length < 8) return "Phone number must have at least 8 digits.";
+  if (!Number.isInteger(guests) || guests < 1) return "Guests is required and must be at least 1.";
+  return null;
+}
+
+// Red error borders are shown only after Save has been attempted.
+function invalidReservationFields(fullName: string, phone: string, guests: number) {
+  return {
+    fullName: !fullName.trim(),
+    phone: phoneDigits(phone).length < 8,
+    guests: !Number.isInteger(guests) || guests < 1,
+  };
+}
+
+const invalidFieldClass = "!border-[#D92D20] !ring-2 !ring-[#D92D20]/20 focus:!border-[#D92D20] focus:!ring-[#D92D20]/30";
+
 type ReservationType = "Birthday" | "Kids' Birthday" | "Regular Booking" | "Sports Game" | "Special Occasion" | "Event";
 const RESERVATION_TYPES: ReservationType[] = ["Birthday", "Kids' Birthday", "Regular Booking", "Sports Game", "Special Occasion"];
 
@@ -408,6 +432,7 @@ export default function ReservationPage() {
   const [mobileEventDetails, setMobileEventDetails] = useState<EventItem | null>(null);
   const [bookingRows, setBookingRows] = useState<Reservation[]>([]);
   const [upcomingEvents, setUpcomingEvents] = useState<EventItem[]>([]);
+  const eventsForPollingRef = useRef<EventItem[]>([]);
   const [databaseError, setDatabaseError] = useState<string | null>(null);
   const [dbLoading, setDbLoading] = useState(true);
   const [newEvent, setNewEvent] = useState({ title: "", eventType: "Other", description: "", date: selectedDate, time: selectedTime, guests: "", tables: "" });
@@ -415,9 +440,11 @@ export default function ReservationPage() {
   const [deleteBookingOpen, setDeleteBookingOpen] = useState(false);
   const [deletingBooking, setDeletingBooking] = useState(false);
   const [bookingSaveError, setBookingSaveError] = useState<string | null>(null);
+  const [bookingEditAttempted, setBookingEditAttempted] = useState(false);
   const [confirmationUserName, setConfirmationUserName] = useState("Staff");
   const [newBooking, setNewBooking] = useState({ fullName: "", phone: "", guests: 2, table: "", notes: "", reservationType: "Regular Booking" as ReservationType });
   const [newBookingError, setNewBookingError] = useState<string | null>(null);
+  const [newBookingAttempted, setNewBookingAttempted] = useState(false);
   const [statusBooking, setStatusBooking] = useState<Reservation | null>(null);
   const dateRef = useRef<HTMLDivElement | null>(null);
   const timeRef = useRef<HTMLDivElement | null>(null);
@@ -535,6 +562,7 @@ export default function ReservationPage() {
       confirmedBy: confirmerById.get(row.confirmed_by) || undefined,
       arrivedAt: row.arrived_at ? new Date(row.arrived_at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }) : undefined,
     }));
+    eventsForPollingRef.current = mappedEvents;
     setUpcomingEvents(mappedEvents);
     setBookingRows(mappedBookings);
     setDatabaseError(null);
@@ -543,18 +571,83 @@ export default function ReservationPage() {
 
   useEffect(() => {
     if (accessStatus !== "allowed") return;
-    void loadLiveData();
-    const refresh = () => { if (document.visibilityState === "visible") void loadLiveData(); };
-    window.addEventListener("focus", refresh);
-    const interval = window.setInterval(refresh, 30000);
-    return () => { window.removeEventListener("focus", refresh); window.clearInterval(interval); };
+
+    // Normal days: 5 minutes. During a scheduled event: 30 seconds.
+    // The event table has a start time but no end time, so treat an event as
+    // active for up to four hours from its scheduled start, in local time.
+    const NORMAL_POLL_MS = 5 * 60 * 1000;
+    const EVENT_POLL_MS = 30 * 1000;
+    const EVENT_DURATION_MS = 4 * 60 * 60 * 1000;
+    let stopped = false;
+    let running = false;
+    let lastRefreshAt = 0;
+    let timer: number | null = null;
+
+    const eventStartTimes = () => eventsForPollingRef.current
+      .map((event) => new Date(`${event.dateValue}T${event.timeLabel}:00`).getTime())
+      .filter((time) => Number.isFinite(time));
+
+    const nextDelay = () => {
+      const now = Date.now();
+      const starts = eventStartTimes();
+      const active = starts.some((start) => now >= start && now < start + EVENT_DURATION_MS);
+      if (active) return EVENT_POLL_MS;
+
+      // Wake when the next event begins even if it is less than 5 min away.
+      const nextEventStart = starts.filter((start) => start > now).sort((a, b) => a - b)[0];
+      return nextEventStart === undefined
+        ? NORMAL_POLL_MS
+        : Math.min(NORMAL_POLL_MS, Math.max(1000, nextEventStart - now));
+    };
+
+    const schedule = () => {
+      if (stopped) return;
+      if (timer !== null) window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        if (document.visibilityState === "visible") {
+          void refresh();
+        } else {
+          schedule();
+        }
+      }, nextDelay());
+    };
+
+    const refresh = async () => {
+      if (stopped || running || document.visibilityState !== "visible") return;
+      running = true;
+      lastRefreshAt = Date.now();
+      try {
+        await loadLiveData();
+      } finally {
+        running = false;
+        schedule();
+      }
+    };
+
+    const refreshWhenReturning = () => {
+      if (document.visibilityState !== "visible") return;
+      // Avoid duplicate calls from focus + visibilitychange firing together.
+      if (Date.now() - lastRefreshAt >= EVENT_POLL_MS) void refresh();
+    };
+
+    void refresh();
+    window.addEventListener("focus", refreshWhenReturning);
+    document.addEventListener("visibilitychange", refreshWhenReturning);
+    return () => {
+      stopped = true;
+      if (timer !== null) window.clearTimeout(timer);
+      window.removeEventListener("focus", refreshWhenReturning);
+      document.removeEventListener("visibilitychange", refreshWhenReturning);
+    };
   }, [accessStatus, loadLiveData]);
 
   async function saveBookingChanges() {
     if (!selectedBooking) return;
-    const draft = { ...selectedBooking, fullName: selectedBooking.fullName.trim(), phone: selectedBooking.phone.trim(), table: selectedBooking.table.trim(), notes: selectedBooking.notes?.trim() || "" };
-    if (!draft.fullName || !draft.phone || !draft.time || !Number.isInteger(draft.guests) || draft.guests < 1) {
-      setBookingSaveError("Enter a name, phone, valid time, and at least one guest."); return;
+    setBookingEditAttempted(true);
+    const draft = { ...selectedBooking, fullName: selectedBooking.fullName.trim(), phone: phoneDigits(selectedBooking.phone), table: selectedBooking.table.trim(), notes: selectedBooking.notes?.trim() || "" };
+    const validationError = reservationValidationError(draft.fullName, draft.phone, draft.guests);
+    if (validationError || !draft.time) {
+      setBookingSaveError(validationError || "Booking time is required."); return;
     }
     const changes: Record<string, unknown> = {
       full_name: draft.fullName, phone: draft.phone, guest_count: draft.guests,
@@ -570,7 +663,7 @@ export default function ReservationPage() {
     }
     const { error } = await supabase.from("pros_reservations").update(changes).eq("id", draft.id);
     if (error) { setBookingSaveError(error.message); return; }
-    setBookingSaveError(null); setSelectedBooking(null); await loadLiveData();
+    setBookingSaveError(null); setBookingEditAttempted(false); setSelectedBooking(null); await loadLiveData();
   }
 
   async function updateBookingRow(id: string, updates: Partial<Reservation>) {
@@ -589,9 +682,11 @@ export default function ReservationPage() {
   }
 
   async function saveNewReservation() {
-    const draft = { fullName: newBooking.fullName.trim(), phone: newBooking.phone.trim(), guests: Number(newBooking.guests), table: newBooking.table.trim(), notes: newBooking.notes.trim() };
-    if (!draft.fullName || !draft.phone || !Number.isInteger(draft.guests) || draft.guests < 1) {
-      setNewBookingError("Enter a name, phone number, and at least one guest."); return;
+    setNewBookingAttempted(true);
+    const draft = { fullName: newBooking.fullName.trim(), phone: phoneDigits(newBooking.phone), guests: Number(newBooking.guests), table: newBooking.table.trim(), notes: newBooking.notes.trim() };
+    const validationError = reservationValidationError(draft.fullName, draft.phone, draft.guests);
+    if (validationError) {
+      setNewBookingError(validationError); return;
     }
     const { data: { user } } = await supabase.auth.getUser();
     const { error } = await supabase.from("pros_reservations").insert({
@@ -603,7 +698,7 @@ export default function ReservationPage() {
     });
     if (error) { setNewBookingError(error.message); return; }
     setNewBooking({ fullName: "", phone: "", guests: 2, table: "", notes: "", reservationType: "Regular Booking" });
-    setNewBookingError(null); setReservationModalOpen(false); setSelectedEvent(null);
+    setNewBookingError(null); setNewBookingAttempted(false); setReservationModalOpen(false); setSelectedEvent(null);
     setActiveSection("bookings"); setReservationView("table"); await loadLiveData();
   }
 
@@ -1934,10 +2029,16 @@ export default function ReservationPage() {
                   </span>
                   <input
                     type="tel"
-                    placeholder="Phone number"
+                    inputMode="numeric"
+                    autoComplete="tel"
+                    required
+                    minLength={8}
+                    pattern="[0-9]{8,}"
+                    title="Enter at least 8 digits. Numbers only."
+                    placeholder="Phone number (min. 8 digits)"
                     value={newBooking.phone}
-                    onChange={(event) => setNewBooking((current) => ({ ...current, phone: event.target.value }))}
-                    className="mt-2 min-h-[46px] w-full rounded-[16px] border border-[#ead6ce] bg-white px-4 py-3 text-left text-[14px] font-bold outline-none transition focus:border-[#ffdb57]"
+                    onChange={(event) => setNewBooking((current) => ({ ...current, phone: phoneDigits(event.target.value) }))}
+                    className={`mt-2 min-h-[46px] w-full rounded-[16px] border border-[#ead6ce] bg-white px-4 py-3 text-left text-[14px] font-bold outline-none transition focus:border-[#ffdb57] ${newBookingAttempted && invalidReservationFields(newBooking.fullName, newBooking.phone, Number(newBooking.guests)).phone ? invalidFieldClass : ""}`}
                   />
                 </label>
 
@@ -1947,10 +2048,11 @@ export default function ReservationPage() {
                   </span>
                   <input
                     type="text"
+                    required
                     placeholder="Customer name"
                     value={newBooking.fullName}
                     onChange={(event) => setNewBooking((current) => ({ ...current, fullName: event.target.value }))}
-                    className="mt-2 min-h-[46px] w-full rounded-[16px] border border-[#ead6ce] bg-white px-4 py-3 text-left text-[14px] font-bold outline-none transition focus:border-[#ffdb57]"
+                    className={`mt-2 min-h-[46px] w-full rounded-[16px] border border-[#ead6ce] bg-white px-4 py-3 text-left text-[14px] font-bold outline-none transition focus:border-[#ffdb57] ${newBookingAttempted && invalidReservationFields(newBooking.fullName, newBooking.phone, Number(newBooking.guests)).fullName ? invalidFieldClass : ""}`}
                   />
                 </label>
 
@@ -1961,10 +2063,12 @@ export default function ReservationPage() {
                   <input
                     type="number"
                     min="1"
+                    step="1"
+                    required
                     placeholder="2"
                     value={newBooking.guests}
                     onChange={(event) => setNewBooking((current) => ({ ...current, guests: Number(event.target.value) }))}
-                    className="mt-2 min-h-[46px] w-full rounded-[16px] border border-[#ead6ce] bg-white px-4 py-3 text-left text-[14px] font-bold outline-none transition focus:border-[#ffdb57]"
+                    className={`mt-2 min-h-[46px] w-full rounded-[16px] border border-[#ead6ce] bg-white px-4 py-3 text-left text-[14px] font-bold outline-none transition focus:border-[#ffdb57] ${newBookingAttempted && invalidReservationFields(newBooking.fullName, newBooking.phone, Number(newBooking.guests)).guests ? invalidFieldClass : ""}`}
                   />
                 </label>
 
@@ -2045,6 +2149,7 @@ export default function ReservationPage() {
                 </div>
               </div>
 
+              {newBookingError ? <p role="alert" className="px-6 pb-2 text-[12px] font-bold text-[#a33b30]">{newBookingError}</p> : null}
               <div className="flex flex-col-reverse gap-3 border-t border-[#eadbd6] px-6 py-5 sm:flex-row sm:justify-end">
                 <button
                   type="button"
@@ -2126,15 +2231,15 @@ export default function ReservationPage() {
               <div className="grid grid-cols-2 gap-x-3 gap-y-4 px-4 py-5 sm:gap-4 sm:px-6">
                 <label className="col-span-2 block">
                   <span className="text-[11px] font-black uppercase tracking-[0.12em] text-[#8f3f38]">Client name</span>
-                  <input value={selectedBooking.fullName} onChange={(event) => setSelectedBooking({ ...selectedBooking, fullName: event.target.value })} className="mt-2 min-h-[46px] w-full rounded-[16px] border border-[#ead6ce] bg-white px-4 py-3 text-left text-[14px] font-bold outline-none transition focus:border-[#ffdb57]" />
+                  <input required value={selectedBooking.fullName} onChange={(event) => setSelectedBooking({ ...selectedBooking, fullName: event.target.value })} className={`mt-2 min-h-[46px] w-full rounded-[16px] border border-[#ead6ce] bg-white px-4 py-3 text-left text-[14px] font-bold outline-none transition focus:border-[#ffdb57] ${bookingEditAttempted && invalidReservationFields(selectedBooking.fullName, selectedBooking.phone, Number(selectedBooking.guests)).fullName ? invalidFieldClass : ""}`} />
                 </label>
                 <label className="block min-w-0 ">
                   <span className="text-[10px] font-black uppercase tracking-[0.12em] text-[#8f3f38]">Phone</span>
-                  <input value={selectedBooking.phone} onChange={(event) => setSelectedBooking({ ...selectedBooking, phone: event.target.value })} className="mt-2 min-h-[43px] w-full rounded-[12px] border border-[#ead6ce] bg-white px-3 py-2 text-[13px] font-black outline-none focus:border-[#ffdb57]" />
+                  <input type="tel" inputMode="numeric" autoComplete="tel" required minLength={8} pattern="[0-9]{8,}" title="Enter at least 8 digits. Numbers only." value={selectedBooking.phone} onChange={(event) => setSelectedBooking({ ...selectedBooking, phone: phoneDigits(event.target.value) })} className={`mt-2 min-h-[43px] w-full rounded-[12px] border border-[#ead6ce] bg-white px-3 py-2 text-[13px] font-black outline-none focus:border-[#ffdb57] ${bookingEditAttempted && invalidReservationFields(selectedBooking.fullName, selectedBooking.phone, Number(selectedBooking.guests)).phone ? invalidFieldClass : ""}`} />
                 </label>
                 <label className="block min-w-0 ">
                   <span className="text-[10px] font-black uppercase tracking-[0.12em] text-[#8f3f38]">Guests</span>
-                  <input type="number" min="1" value={selectedBooking.guests} onChange={(event) => { const guests = Number(event.target.value) || 1; setSelectedBooking({ ...selectedBooking, guests }); }} className="mt-2 min-h-[43px] w-full rounded-[12px] border border-[#ead6ce] bg-white px-3 py-2 text-[13px] font-black outline-none focus:border-[#ffdb57]" />
+                  <input type="number" min="1" step="1" required value={selectedBooking.guests} onChange={(event) => { const guests = event.target.value === "" ? 0 : Number(event.target.value); setSelectedBooking({ ...selectedBooking, guests }); }} className={`mt-2 min-h-[43px] w-full rounded-[12px] border border-[#ead6ce] bg-white px-3 py-2 text-[13px] font-black outline-none focus:border-[#ffdb57] ${bookingEditAttempted && invalidReservationFields(selectedBooking.fullName, selectedBooking.phone, Number(selectedBooking.guests)).guests ? invalidFieldClass : ""}`} />
                 </label>
                 <label className="block min-w-0 ">
                   <span className="text-[10px] font-black uppercase tracking-[0.12em] text-[#8f3f38]">Table</span>
