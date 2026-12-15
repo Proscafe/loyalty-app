@@ -5,7 +5,7 @@ import Link from "next/link";
 import { ShieldAlert } from "lucide-react";
 import AppShell from "@/components/AppShell";
 import StaffBottomNav from "@/components/StaffBottomNav";
-import ReservationPage from "@/app/reservation/page";
+import ReservationManager from "@/components/reservation/ReservationManager";
 
 export default function StaffReservePage() {
   const [access, setAccess] = useState<"checking" | "allowed" | "denied">("checking");
@@ -51,7 +51,7 @@ export default function StaffReservePage() {
           </section>
         ) : (
           <div className="pb-[110px]">
-            <ReservationPage embeddedInStaff />
+            <ReservationManager embeddedInStaff />
           </div>
         )}
         <StaffBottomNav active="reserve" reserveHref="/staff/reserve" />
